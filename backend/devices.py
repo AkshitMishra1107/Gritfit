@@ -1,5 +1,7 @@
 import hashlib
 import json
+import hmac
+import os
 import secrets
 import time
 from datetime import datetime, timedelta, timezone
@@ -19,6 +21,10 @@ def register_devices(app, store, identity, load, body):
                 event_id TEXT NOT NULL, device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
                 record_id TEXT, payload_hash TEXT NOT NULL, PRIMARY KEY(event_id, device_id)
             );
+            CREATE TABLE IF NOT EXISTS gym_receipts (
+                event_id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                payload_hash TEXT NOT NULL, received_at REAL NOT NULL
+            );
         """)
 
     def device_identity(db, request):
@@ -30,6 +36,69 @@ def register_devices(app, store, identity, load, body):
         if not row:
             raise HTTPException(401, "Device token is invalid or revoked.")
         return row
+
+    @app.post("/webhooks/gym")
+    async def gym_webhook(request: Request):
+        secret = os.environ.get("GRITFIT_GYM_WEBHOOK_SECRET", "")
+        if not secret:
+            raise HTTPException(503, "Gym partner verification is not configured.")
+        timestamp = request.headers.get("x-gritfit-timestamp", "")
+        signature = request.headers.get("x-gritfit-signature", "")
+        try:
+            signed_at = int(timestamp)
+        except (TypeError, ValueError):
+            raise HTTPException(401, "Webhook timestamp or signature is invalid.")
+        raw = await request.body()
+        expected = "sha256=" + hmac.new(secret.encode(), timestamp.encode() + b"." + raw, hashlib.sha256).hexdigest()
+        if abs(time.time() - signed_at) > 300 or not hmac.compare_digest(signature, expected):
+            raise HTTPException(401, "Webhook timestamp or signature is invalid.")
+        try:
+            payload = json.loads(raw)
+            required = ("event_id", "user_id", "window_id", "partner", "source", "occurred_at", "starts_at", "ends_at")
+            if not isinstance(payload, dict) or any(not isinstance(payload.get(k), str) or not payload[k].strip() for k in required):
+                raise ValueError()
+            if payload["source"] not in {"gym_qr", "attendance"}:
+                raise ValueError()
+            occurred, starts, ends = (dt(payload[k]) for k in ("occurred_at", "starts_at", "ends_at"))
+            if any(value.tzinfo is None for value in (occurred, starts, ends)):
+                raise ValueError()
+            if ends < starts or not starts <= occurred <= ends:
+                raise ValueError()
+        except (ValueError, TypeError, KeyError):
+            raise DomainError("Gym evidence must match the signed attendance or QR event contract.")
+        if len(payload["event_id"]) > 160 or len(payload["partner"]) > 160:
+            raise DomainError("Gym event ID and partner name must be under 160 characters.")
+        user_id = payload["user_id"]
+        digest = hashlib.sha256(raw).hexdigest()
+        with store.connect() as db:
+            row = db.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
+            if not row:
+                raise HTTPException(404, "Gym event account was not found.")
+            if row["demo"]:
+                raise HTTPException(403, "Demo accounts cannot accept real gym attendance.")
+            receipt = db.execute("SELECT payload_hash FROM gym_receipts WHERE event_id=?", (payload["event_id"],)).fetchone()
+            if receipt:
+                raise HTTPException(409, "This gym partner event was already received.")
+            state = json.loads(row["state"])
+            commitment = state.get("commitment")
+            if not commitment or commitment.get("status") != "active":
+                raise DomainError("An active commitment is required for gym evidence.")
+            if not commitment.get("gym_checkin_consent", False):
+                raise DomainError("Enable gym check-in consent before accepting partner evidence.")
+            window = next((item for item in state["windows"] if item["id"] == payload["window_id"]), None)
+            if not window:
+                raise DomainError("This gym event does not match a session window.")
+            now = datetime.now(timezone.utc)
+            if occurred > now + timedelta(seconds=5) or starts > now + timedelta(seconds=5) or ends > now + timedelta(seconds=5):
+                raise DomainError("Gym evidence cannot be in the future.")
+            if not dt(window["opens_at"]) <= occurred <= dt(window["grace_deadline"]):
+                raise DomainError("Gym attendance must occur during the session or its recovery window.")
+            if starts < dt(window["opens_at"]) or ends > dt(window["grace_deadline"]):
+                raise DomainError("Gym evidence must fit the matching session and recovery window.")
+            verify(state, window, now, "Gym partner " + payload["partner"] + " (" + payload["source"] + ")")
+            db.execute("INSERT INTO gym_receipts VALUES (?, ?, ?, ?)", (payload["event_id"], user_id, digest, time.time()))
+            store.save(db, user_id, state)
+            return {"ok": True, "duplicate": False, "window_state": window["state"]}
 
     @app.get("/api/devices")
     def devices(request: Request):

@@ -64,11 +64,18 @@ def create_commitment(s, p, now):
             raise ValueError()
     except (ValueError, ZoneInfoNotFoundError, TypeError):
         raise DomainError("Choose a valid time and IANA timezone.")
+    threshold = p.get("distraction_threshold_percent", 50)
+    if type(threshold) is not int or not 10 <= threshold <= 100:
+        raise DomainError("Distraction threshold must be a whole percentage from 10 to 100.")
     s["commitment"] = {"id": uid(), "goal": goal, "reason": reason, "days": sorted(days),
                        "time": f"{hour:02d}:{minute:02d}", "timezone": str(zone),
                        "duration_minutes": duration, "stake": stake, "grace_hours": 24,
+                       "distraction_threshold_percent": threshold,
+                       "distraction_threshold_ratio": threshold / 100,
                        "voice_consent": p.get("voice_consent") is True,
-                       "usage_consent": p.get("usage_consent") is True, "consent_version": "1.0",
+                       "usage_consent": p.get("usage_consent") is True,
+                       "gym_checkin_consent": p.get("gym_checkin_consent") is True,
+                       "consent_version": "1.0",
                        "consented_at": iso(now), "status": "active", "created_at": iso(now)}
     schedule(s, now)
     event(s, "commitment.created", "Commitment created with virtual points. No money is held or charged.", now)
@@ -107,8 +114,9 @@ def get_window(s, p):
 def drift(s, w, now):
     c = s["commitment"]
     misses = sum(x["state"] == "missed" and dt(x["closes_at"]) <= now for x in s["windows"])
+    threshold = c.get("distraction_threshold_ratio", 0.5)
     complete = any(x["window_id"] == w["id"] and x["coverage_complete"] and
-                   x["minutes"] > c["duration_minutes"] / 2 for x in s["usage"])
+                   x["minutes"] > c["duration_minutes"] * threshold for x in s["usage"])
     if misses < 2 and not complete:
         if w["recovery_state"] not in ("SoftNudge", "Recommitted"):
             w["recovery_state"] = "SoftNudge"

@@ -15,7 +15,7 @@ class RecoveryRules(unittest.TestCase):
             "goal": "Strength training", "reason": "I want to feel like myself again.",
             "days": [0, 2, 4], "time": "18:00", "timezone": "Asia/Kolkata",
             "duration_minutes": 20, "stake": 100, "voice_consent": True,
-            "usage_consent": True,
+            "usage_consent": True, "distraction_threshold_percent": 60,
         }, NOW)
         self.window = self.state["windows"][0]
         self.close = datetime.fromisoformat(self.window["closes_at"])
@@ -43,6 +43,38 @@ class RecoveryRules(unittest.TestCase):
         act(self.state, "usage", self.signal(), self.close + timedelta(minutes=1))
         self.assertFalse(self.state["usage"][-1]["coverage_complete"])
         self.assertEqual(len(self.state["interventions"]), 0)
+
+    def test_distraction_threshold_is_configurable_per_commitment(self):
+        self.assertEqual(self.state["commitment"]["distraction_threshold_percent"], 60)
+        self.assertEqual(self.state["commitment"]["distraction_threshold_ratio"], 0.6)
+
+    def test_distraction_threshold_defaults_to_fifty_percent(self):
+        state = empty_state("Test")
+        create_commitment(state, {
+            "goal": "A different goal", "reason": "I want to feel better every day.",
+            "days": [0], "time": "18:00", "timezone": "Asia/Kolkata",
+            "duration_minutes": 20,
+        }, NOW)
+        self.assertEqual(state["commitment"]["distraction_threshold_percent"], 50)
+        self.assertEqual(state["commitment"]["distraction_threshold_ratio"], 0.5)
+
+    def test_distraction_ratio_uses_the_commitment_threshold(self):
+        self.missed()
+        act(self.state, "usage", self.signal(minutes=11), self.close + timedelta(minutes=1), trusted=True)
+        self.assertEqual(self.window["recovery_state"], "SoftNudge")
+        act(self.state, "usage", self.signal(minutes=13), self.close + timedelta(minutes=2), trusted=True)
+        self.assertEqual(self.window["recovery_state"], "VoiceIntervention")
+
+    def test_distraction_threshold_rejects_values_outside_ten_to_hundred(self):
+        for threshold in (9, 101, True, 50.5):
+            with self.subTest(threshold=threshold):
+                state = empty_state("Test")
+                with self.assertRaises(DomainError):
+                    create_commitment(state, {
+                        "goal": "Strength training", "reason": "I want to feel like myself again.",
+                        "days": [0], "time": "18:00", "timezone": "Asia/Kolkata",
+                        "distraction_threshold_percent": threshold,
+                    }, NOW)
 
     def test_complete_matching_signal_escalates_with_consent(self):
         self.missed()
