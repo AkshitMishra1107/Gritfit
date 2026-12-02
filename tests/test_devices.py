@@ -79,13 +79,14 @@ class DeviceIngestion(unittest.TestCase):
                 "occurred_at": ends.isoformat(), "starts_at": starts.isoformat(), "ends_at": ends.isoformat()}
 
     def test_signed_partner_gym_event_releases_stake(self):
+        payload = self.gym_payload()
         with patch.dict(os.environ, {"GRITFIT_GYM_WEBHOOK_SECRET": "gym-secret"}):
-            r = self.signed_gym(self.gym_payload())
+            r = self.signed_gym(payload)
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["window_state"], "completed")
         with self.app.state.store.connect() as db:
             saved = json.loads(db.execute("SELECT state FROM users WHERE id=?", (self.user_id,)).fetchone()["state"])
-        window = next(item for item in saved["windows"] if item["id"] == r.json()["window_id"])
+        window = next(item for item in saved["windows"] if item["id"] == payload["window_id"])
         self.assertEqual(window["verification"], "Gym partner Cultfit (gym_qr)")
         self.assertEqual(window["stake_status"], "CANCELLED")
 
