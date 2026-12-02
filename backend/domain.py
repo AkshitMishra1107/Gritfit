@@ -23,7 +23,8 @@ def uid():
 def empty_state(name):
     return {"name": name, "commitment": None, "windows": [], "messages": [],
             "events": [], "agent_runs": [], "interventions": [], "usage": [],
-            "voice_available": False, "demo": False, "clock": None}
+            "voice_available": False, "call_recording_consent": False,
+            "demo": False, "clock": None}
 
 
 def event(s, kind, detail, now):

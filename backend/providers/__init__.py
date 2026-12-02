@@ -7,6 +7,7 @@ import base64
 import hashlib
 import hmac
 import os
+import re
 from datetime import datetime, timezone
 from urllib.parse import quote
 from uuid import uuid4
@@ -245,20 +246,68 @@ class WhatsApp(Provider):
 class Twilio(Provider):
     keys = ("TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_FROM_NUMBER", "GRITFIT_TEST_PHONE")
 
-    def call(self, to, audio_url, callback_url):
+    def call(self, to, audio_url, callback_url, recording_callback_url=None):
         if to != self.config.get("GRITFIT_TEST_PHONE") or not audio_url.startswith("https://") or not callback_url.startswith("https://"):
             raise ProviderError("Calls require the configured pilot recipient and HTTPS media/callback URLs.")
+        if recording_callback_url is not None and not recording_callback_url.startswith("https://"):
+            raise ProviderError("Recording callbacks require a public HTTPS URL.")
         twiml = ('<Response><Say>This is your Gritfit reminder. Here are your own words.</Say>'
                  '<Play>' + escape(audio_url) + '</Play><Gather input="speech" timeout="5" action="' + escape(callback_url, {'"': '&quot;'}) +
                  '"><Say>Would you like to recommit?</Say></Gather></Response>')
         sid = self.config.get("TWILIO_ACCOUNT_SID", "")
+        data = {"To": to, "From": self.config.get("TWILIO_FROM_NUMBER", ""), "Twiml": twiml,
+                "StatusCallback": callback_url, "StatusCallbackEvent": "completed", "Timeout": "25"}
+        if recording_callback_url:
+            data.update(Record="true", RecordingStatusCallback=recording_callback_url,
+                        RecordingStatusCallbackEvent="completed", RecordingStatusCallbackMethod="POST")
         result = self.json("POST", f"https://api.twilio.com/2010-04-01/Accounts/{quote(sid, safe='')}/Calls.json",
-                         auth=(sid, self.config.get("TWILIO_AUTH_TOKEN", "")), data={
-                             "To": to, "From": self.config.get("TWILIO_FROM_NUMBER", ""), "Twiml": twiml,
-                             "StatusCallback": callback_url, "StatusCallbackEvent": "completed", "Timeout": "25"})
+                         auth=(sid, self.config.get("TWILIO_AUTH_TOKEN", "")), data=data)
         if not isinstance(result.get("sid"), str) or not result["sid"] or not isinstance(result.get("status"), str) or not result["status"]:
             raise self.unexpected("POST")
         return {"sid": result["sid"], "status": result["status"]}
+
+    def download_recording(self, recording_sid, max_bytes=2_000_000):
+        if not re.fullmatch(r"RE[a-fA-F0-9]{32}", str(recording_sid or "")):
+            raise ProviderError("Invalid Twilio recording identifier.")
+        self.enabled()
+        if not 1 <= int(max_bytes) <= 10_000_000:
+            raise ProviderError("Recording download limit must be between 1 byte and 10 MB.")
+        account = self.config.get("TWILIO_ACCOUNT_SID", "")
+        url = f"https://api.twilio.com/2010-04-01/Accounts/{quote(account, safe='')}/Recordings/{quote(recording_sid, safe='')}.wav"
+        content = bytearray()
+        try:
+            with self.client.stream("GET", url, auth=(account, self.config.get("TWILIO_AUTH_TOKEN", "")),
+                                    timeout=15, follow_redirects=False) as response:
+                response.raise_for_status()
+                mime = response.headers.get("content-type", "").split(";", 1)[0].lower()
+                if mime not in {"audio/wav", "audio/x-wav"}:
+                    raise ProviderError("Twilio recording did not return WAV audio.")
+                declared = response.headers.get("content-length")
+                if declared and (not declared.isdigit() or int(declared) > max_bytes):
+                    raise ProviderError("Twilio recording exceeds the configured size limit.")
+                for chunk in response.iter_bytes():
+                    if len(content) + len(chunk) > max_bytes:
+                        raise ProviderError("Twilio recording exceeds the configured size limit.")
+                    content.extend(chunk)
+                if not content:
+                    raise ProviderError("Twilio recording is empty.")
+        except httpx.TimeoutException:
+            raise ProviderError("Twilio recording download timed out.") from None
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code >= 500:
+                raise ProviderError("Twilio recording service is unavailable.") from None
+            raise ProviderError("Twilio recording is unavailable or rejected.") from None
+        except httpx.HTTPError:
+            raise ProviderError("Twilio recording download failed.") from None
+        return bytes(content), mime
+
+    def delete_recording(self, recording_sid):
+        if not re.fullmatch(r"RE[a-fA-F0-9]{32}", str(recording_sid or "")):
+            raise ProviderError("Invalid Twilio recording identifier.")
+        account = self.config.get("TWILIO_ACCOUNT_SID", "")
+        self.request("DELETE", f"https://api.twilio.com/2010-04-01/Accounts/{quote(account, safe='')}/Recordings/{quote(recording_sid, safe='')}.json",
+                     auth=(account, self.config.get("TWILIO_AUTH_TOKEN", "")))
+        return {"status": "deleted"}
 
     @staticmethod
     def valid_signature(url, form, signature, secret):

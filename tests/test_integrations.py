@@ -161,7 +161,7 @@ class ExternalConnections(unittest.TestCase):
         now=datetime.now(timezone.utc)
         state=seed_demo();state['demo']=False;state['external_opt_in']=True;state['external_consented_at']=state['clock']
         window=state['windows'][0];window['state']='missed';window['recovery_state']='SoftNudge'
-        user_id='twilio-delivery-test';job_id='call-job';sid='CA123'
+        user_id='twilio-delivery-test';job_id='call-job';sid='CA' + '1' * 32
         with self.app.state.store.connect() as db:
             db.execute('INSERT INTO users VALUES (?, NULL, NULL, ?, ?, 0)',(user_id,json.dumps(state),0))
             db.execute('INSERT INTO outbox VALUES (?, ?, ?, ?, ?, ?, ?)',
@@ -179,6 +179,42 @@ class ExternalConnections(unittest.TestCase):
         attempts=next(w for w in saved['windows'] if w['id']==window['id'])['attempts']
         self.assertEqual(len(attempts),1)
         self.assertEqual(attempts[0]['channel'],'call')
+
+    def test_signed_recording_callback_is_correlated_and_deduplicated(self):
+        now = datetime.now(timezone.utc)
+        state = seed_demo()
+        state.update(demo=False, external_opt_in=True, external_phone='+911111111111',
+                     external_consented_at=now.isoformat(), call_recording_consent=True)
+        state['commitment']['voice_consent'] = True
+        window = state['windows'][0]
+        window.update(state='missed', recovery_state='VoiceIntervention', stake_status='AUTHORIZED',
+                      grace_deadline=(now + timedelta(hours=24)).isoformat())
+        user_id = 'recording-route-user'
+        job_id = 'call-recording-route'
+        call_sid = 'CA' + 'a' * 32
+        recording_sid = 'RE' + 'b' * 32
+        with self.app.state.store.connect() as db:
+            db.execute('INSERT INTO users VALUES (?, NULL, NULL, ?, 0, 0)', (user_id, json.dumps(state)))
+            db.execute('INSERT INTO outbox VALUES (?, ?, ?, ?, ?, ?, ?)',
+                       (job_id, user_id, 'call', json.dumps({'window_id': window['id']}), 'done',
+                        json.dumps({'sid': call_sid, 'status': 'queued'}), now.timestamp()))
+        form = {'CallSid': call_sid, 'RecordingSid': recording_sid, 'RecordingStatus': 'completed',
+                'RecordingDuration': '12', 'RecordingUrl': 'https://attacker.invalid/recording.wav'}
+        from urllib.parse import urlencode
+        raw = urlencode(form).encode()
+        public_url = 'https://gritfit.example/webhooks/twilio/recording?job_id=' + job_id
+        signed = public_url + ''.join(key + value for key in sorted(form) for value in [form[key]])
+        signature = base64.b64encode(hmac.new(b'twilio-secret', signed.encode(), hashlib.sha1).digest()).decode()
+        with patch.dict(os.environ, {'GRITFIT_PUBLIC_URL':'https://gritfit.example', 'TWILIO_AUTH_TOKEN':'twilio-secret'}):
+            first = self.client.post('/webhooks/twilio/recording?job_id=' + job_id, content=raw,
+                                     headers={'X-Twilio-Signature':signature, 'Content-Type':'application/x-www-form-urlencoded'})
+            second = self.client.post('/webhooks/twilio/recording?job_id=' + job_id, content=raw,
+                                      headers={'X-Twilio-Signature':signature, 'Content-Type':'application/x-www-form-urlencoded'})
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual(second.status_code, 200, second.text)
+        with self.app.state.store.connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM call_recordings WHERE recording_sid=?', (recording_sid,)).fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT count(*) FROM outbox WHERE kind='recording_transcribe'").fetchone()[0], 1)
 
     def test_queued_hold_is_blocked_if_commitment_paused(self):
         state=seed_demo();state.update(external_consented_at=state['clock'],demo=False,clock=None,external_opt_in=True,external_phone='+911111111111')

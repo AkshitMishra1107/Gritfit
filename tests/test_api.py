@@ -130,6 +130,24 @@ class ApiSecurity(unittest.TestCase):
             self.assertEqual(db.execute('SELECT count(*) FROM voice_profiles').fetchone()[0],0)
             self.assertEqual(db.execute('SELECT count(*) FROM call_media').fetchone()[0],0)
 
+    def test_call_recording_consent_is_separate_and_defaults_off(self):
+        result = self.demo()
+        state = result['state']
+        self.assertFalse(state['call_recording_consent'])
+        recording_sid = 'RE' + 'c' * 32
+        with self.app.state.store.connect() as db:
+            db.execute('INSERT INTO call_recordings VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                       (recording_sid, 'CA' + 'a' * 32, result['user']['id'], state['windows'][0]['id'],
+                        'transcribed', 'private transcript', 1, 9999999999))
+        response = self.post('/api/settings', {'call_recording_consent': False})
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json()['state']['call_recording_consent'])
+        self.assertEqual(self.post('/api/settings', {'call_recording_consent': True}).status_code, 400)
+        with self.app.state.store.connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM call_recordings').fetchone()[0], 0)
+            self.assertEqual(db.execute('SELECT count(*) FROM remote_recording_deletions WHERE recording_sid=?',
+                                        (recording_sid,)).fetchone()[0], 1)
+
     def test_delete_voice_removes_cloned_profile_too(self):
         r=self.demo();user_id=r['user']['id']
         with self.app.state.store.connect() as db:

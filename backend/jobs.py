@@ -152,6 +152,8 @@ def _run_cleanup(store, now):
         db.execute("DELETE FROM sessions WHERE expires < ?", (now.timestamp(),))
         db.execute("DELETE FROM users WHERE demo=1 AND created_at < ?", (now.timestamp() - 86400,))
         schedule_cleanup_job(db, now)
+    from .integrations import cleanup_call_recordings
+    cleanup_call_recordings(store, now)
 
 
 def process_due_jobs(store, now=None, limit=50):
@@ -173,6 +175,9 @@ def process_due_jobs(store, now=None, limit=50):
                 _run_window_job(store, job, now)
             elif job["kind"] == "cleanup":
                 _run_cleanup(store, now)
+            elif job["kind"] == "call_retry":
+                from .integrations import run_call_retry
+                run_call_retry(store, job, now=now)
             else:
                 raise ValueError("Unknown local job kind.")
             with store.connect() as db:

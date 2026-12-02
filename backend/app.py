@@ -21,7 +21,7 @@ from .domain import DomainError, act, create_commitment, dt, empty_state, event,
 from .store import Store
 from .devices import register_devices
 from .providers import provider_status
-from .integrations import register_integrations
+from .integrations import forget_call_recordings, register_integrations
 from .agent import GuardedTools, model_reply
 from .jobs import process_due_jobs, schedule_cleanup_job, schedule_state_jobs
 
@@ -137,6 +137,7 @@ def create_app(db_path=None):
 
     def load(row):
         state = json.loads(row["state"])
+        state.setdefault("call_recording_consent", False)
         now = dt(state["clock"]) if state["demo"] else utcnow()
         tick(state, now)
         return state, now
@@ -309,6 +310,16 @@ def create_app(db_path=None):
                 if type(p["ai_consent"]) is not bool:
                     raise DomainError("AI data-sharing consent must be on or off.")
                 s["ai_consent"] = p["ai_consent"]
+            if "call_recording_consent" in p:
+                enabled = p["call_recording_consent"]
+                if type(enabled) is not bool:
+                    raise DomainError("Call recording consent must be on or off.")
+                if enabled and (not s.get("external_opt_in") or not s.get("commitment")
+                                or not s["commitment"].get("voice_consent")):
+                    raise DomainError("Enable external call consent and voice consent before allowing call recording.")
+                s["call_recording_consent"] = enabled
+                if not enabled:
+                    forget_call_recordings(db, row["id"], now)
             if s["commitment"]:
                 for key in ("voice_consent", "usage_consent"):
                     if key in p:
@@ -318,6 +329,8 @@ def create_app(db_path=None):
                         if key == "voice_consent":
                             s["voice_revision"] = uid()
                 if p.get("voice_consent") is False:
+                    s["call_recording_consent"] = False
+                    forget_call_recordings(db, row["id"], now)
                     db.execute("DELETE FROM voice_samples WHERE user_id=?", (row["id"],))
                     db.execute("DELETE FROM voice_profiles WHERE user_id=?", (row["id"],))
                     db.execute("DELETE FROM call_media WHERE user_id=?", (row["id"],))
@@ -443,6 +456,7 @@ def create_app(db_path=None):
             return JSONResponse({"version": 1, "exported_at": iso(utcnow()), "email": row["email"], "state": state,
                                  "devices": [dict(d) for d in db.execute("SELECT id,name,created_at,last_sync,revoked FROM devices WHERE user_id=?", (row["id"],))],
                                  "external_stakes": [dict(d) for d in db.execute("SELECT * FROM external_stakes WHERE user_id=?", (row["id"],))],
+                                 "call_recordings": [dict(d) for d in db.execute("SELECT recording_sid,call_sid,window_id,status,transcript,recorded_at,expires FROM call_recordings WHERE user_id=?", (row["id"],))],
                                  "provider_receipts": [dict(d) for d in db.execute("SELECT id,kind,status,result,created_at FROM outbox WHERE user_id=?", (row["id"],))],
                                  "voice_profile": {"embedding": json.loads(profile["embedding"]), "reason": profile["reason"], "audio_base64": base64.b64encode(profile["audio"]).decode()} if profile else None,
                                  "voice": {"mime": sample["mime"], "reason": sample["reason"], "base64": base64.b64encode(sample["content"]).decode()} if sample else None},
@@ -452,6 +466,7 @@ def create_app(db_path=None):
     def delete_account(request: Request):
         with store.connect() as db:
             row = identity(db, request, True)
+            forget_call_recordings(db, row["id"], utcnow())
             db.execute("DELETE FROM users WHERE id=?", (row["id"],))
         response = JSONResponse({"ok": True})
         response.delete_cookie("gritfit_session")

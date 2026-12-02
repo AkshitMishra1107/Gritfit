@@ -16,6 +16,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import PlainTextResponse, Response
 from .domain import DomainError, act, dt, event, get_window, iso, message, uid
 from .providers import Gnani, PineLabs, ProviderError, Twilio, WhatsApp
+from .jobs import enqueue_job
 
 
 SCHEMA = """
@@ -40,6 +41,18 @@ CREATE TABLE IF NOT EXISTS webhook_receipts (
 CREATE TABLE IF NOT EXISTS call_media (
  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
  expires REAL NOT NULL, window_id TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS call_recordings (
+ recording_sid TEXT PRIMARY KEY, call_sid TEXT NOT NULL,
+ user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ window_id TEXT NOT NULL, status TEXT NOT NULL, transcript TEXT,
+ recorded_at REAL NOT NULL, expires REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS call_recordings_expiry ON call_recordings(expires);
+CREATE TABLE IF NOT EXISTS remote_recording_deletions (
+ recording_sid TEXT PRIMARY KEY, status TEXT NOT NULL DEFAULT 'pending',
+ attempts INTEGER NOT NULL DEFAULT 0, next_attempt REAL NOT NULL,
+ created_at REAL NOT NULL, last_error TEXT
 );
 CREATE TABLE IF NOT EXISTS provider_delivery_status (
  message_id TEXT NOT NULL, status TEXT NOT NULL, received_at REAL NOT NULL,
@@ -298,12 +311,286 @@ def process_pinelabs_webhook(store, raw, headers, fetch_order=None, now=None):
         return {"ok": True, "duplicate": False, "status": effective, "changed": changed}
 
 
+CALL_RECORDING_MAX_SECONDS = 90
+CALL_RECORDING_MAX_BYTES = 2_000_000
+_TWILIO_RECORDING_SID = re.compile(r"RE[a-fA-F0-9]{32}\Z")
+_TWILIO_CALL_SID = re.compile(r"CA[a-fA-F0-9]{32}\Z")
+
+
+def call_recording_retention_days():
+    try:
+        days = int(os.environ.get("GRITFIT_CALL_RETENTION_DAYS", "7"))
+    except (TypeError, ValueError):
+        return 7
+    return min(365, max(1, days))
+
+
+def queue_remote_recording_delete(db, recording_sid, now=None):
+    if not _TWILIO_RECORDING_SID.fullmatch(str(recording_sid or "")):
+        return False
+    current = time.time() if now is None else (now.timestamp() if isinstance(now, datetime) else float(now))
+    db.execute("INSERT OR IGNORE INTO remote_recording_deletions(recording_sid,status,attempts,next_attempt,created_at,last_error) "
+               "VALUES(?,'pending',0,?,?,NULL)", (recording_sid, current, current))
+    return True
+
+
+def forget_call_recordings(db, user_id, now=None):
+    rows = db.execute("SELECT recording_sid FROM call_recordings WHERE user_id=?", (user_id,)).fetchall()
+    for row in rows:
+        queue_remote_recording_delete(db, row["recording_sid"], now)
+    db.execute("DELETE FROM call_recordings WHERE user_id=?", (user_id,))
+    db.execute("UPDATE outbox SET status='blocked' WHERE user_id=? AND kind='recording_transcribe' "
+               "AND status IN ('pending','waiting_config')", (user_id,))
+    return len(rows)
+
+
+def cleanup_call_recordings(store, now=None):
+    now_epoch = time.time() if now is None else (now.timestamp() if isinstance(now, datetime) else float(now))
+    with store.connect() as db:
+        rows = db.execute("SELECT recording_sid FROM call_recordings WHERE expires<=?", (now_epoch,)).fetchall()
+        for row in rows:
+            queue_remote_recording_delete(db, row["recording_sid"], now_epoch)
+            db.execute("UPDATE outbox SET status='blocked' WHERE id=? AND status IN ('pending','waiting_config')",
+                       ("recording-transcribe:" + row["recording_sid"],))
+        db.execute("DELETE FROM call_recordings WHERE expires<=?", (now_epoch,))
+        return len(rows)
+
+
+def _call_recording_is_allowed(state, payload, now):
+    commitment = state.get("commitment") or {}
+    if (state.get("demo") or not state.get("external_opt_in")
+            or state.get("call_recording_consent") is not True
+            or commitment.get("status") != "active" or commitment.get("voice_consent") is not True):
+        return False
+    try:
+        window = get_window(state, payload)
+    except (DomainError, KeyError, TypeError):
+        return False
+    return (window.get("state") == "missed" and window.get("stake_status") == "AUTHORIZED"
+            and window.get("recovery_state") in {"VoiceIntervention", "Recommitted"}
+            and now <= dt(window["grace_deadline"]))
+
+
+def process_twilio_recording(store, job_id, form, now=None):
+    """Correlate a signed Twilio callback and queue audio processing; never trust its media URL."""
+    now = datetime.now(timezone.utc) if now is None else now
+    now_epoch = now.timestamp() if isinstance(now, datetime) else float(now)
+    recording_sid = str(form.get("RecordingSid", ""))
+    call_sid = str(form.get("CallSid", ""))
+    if not _TWILIO_RECORDING_SID.fullmatch(recording_sid) or not _TWILIO_CALL_SID.fullmatch(call_sid):
+        raise ValueError("Invalid Twilio call or recording identifier.")
+    if str(form.get("RecordingStatus", "")).lower() != "completed":
+        with store.connect() as db:
+            queue_remote_recording_delete(db, recording_sid, now_epoch)
+        return {"queued": False, "ignored": "recording_not_completed"}
+    try:
+        duration = int(form.get("RecordingDuration", ""))
+    except (ValueError, TypeError):
+        raise ValueError("Invalid Twilio recording duration.") from None
+    if not 1 <= duration <= CALL_RECORDING_MAX_SECONDS:
+        with store.connect() as db:
+            queue_remote_recording_delete(db, recording_sid, now_epoch)
+        raise ValueError("Twilio recording duration is outside the allowed limit.")
+
+    with store.connect() as db:
+        job = db.execute("SELECT * FROM outbox WHERE id=? AND kind='call'", (job_id,)).fetchone()
+        if not job:
+            queue_remote_recording_delete(db, recording_sid, now_epoch)
+            return {"queued": False, "ignored": "unknown_call"}
+        result = json.loads(job["result"] or "{}")
+        if result.get("sid") != call_sid or job["status"] not in {"done", "uncertain"}:
+            queue_remote_recording_delete(db, recording_sid, now_epoch)
+            raise ValueError("Twilio recording does not match the stored call.")
+        row = db.execute("SELECT state,demo FROM users WHERE id=?", (job["user_id"],)).fetchone()
+        if not row or row["demo"]:
+            queue_remote_recording_delete(db, recording_sid, now_epoch)
+            return {"queued": False, "ignored": "account_unavailable"}
+        state = json.loads(row["state"])
+        payload = json.loads(job["payload"])
+        if not _call_recording_is_allowed(state, payload, now):
+            queue_remote_recording_delete(db, recording_sid, now_epoch)
+            db.execute("INSERT OR IGNORE INTO webhook_receipts VALUES ('twilio_recording', ?, ?)",
+                       (recording_sid, now_epoch))
+            return {"queued": False, "ignored": "consent_or_recovery_changed"}
+        inserted = db.execute("INSERT OR IGNORE INTO webhook_receipts VALUES ('twilio_recording', ?, ?)",
+                              (recording_sid, now_epoch))
+        if not inserted.rowcount:
+            return {"queued": False, "duplicate": True}
+        expires = now_epoch + call_recording_retention_days() * 86400
+        db.execute("INSERT OR IGNORE INTO call_recordings(recording_sid,call_sid,user_id,window_id,status,transcript,recorded_at,expires) "
+                   "VALUES(?,?,?,?, 'queued', NULL, ?, ?)",
+                   (recording_sid, call_sid, job["user_id"], payload["window_id"], now_epoch, expires))
+        queue(db, job["user_id"], "recording-transcribe:" + recording_sid, "recording_transcribe",
+              {"recording_sid": recording_sid})
+        return {"queued": True, "duplicate": False, "expires_at": expires}
+
+
+def process_twilio_call_status(store, job_id, form, now=None, receipt_id=None):
+    """Apply a signed call callback; only definitive failures can schedule a bounded retry."""
+    now = datetime.now(timezone.utc) if now is None else now
+    now_epoch = now.timestamp() if isinstance(now, datetime) else float(now)
+    call_sid = str(form.get("CallSid", ""))
+    status = str(form.get("CallStatus", "")).lower()
+    if not _TWILIO_CALL_SID.fullmatch(call_sid):
+        raise ValueError("Invalid Twilio call identifier.")
+    receipt_id = receipt_id or hashlib.sha256(json.dumps(form, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    with store.connect() as db:
+        inserted = db.execute("INSERT OR IGNORE INTO webhook_receipts VALUES ('twilio', ?, ?)",
+                              (receipt_id, now_epoch))
+        if not inserted.rowcount:
+            return {"duplicate": True}
+        job = db.execute("SELECT * FROM outbox WHERE id=? AND kind='call'", (job_id,)).fetchone()
+        if not job:
+            return {"ignored": "unknown_call"}
+        result = json.loads(job["result"] or "{}")
+        if result.get("sid") != call_sid:
+            return {"ignored": "call_sid_mismatch"}
+        row = db.execute("SELECT * FROM users WHERE id=? AND demo=0", (job["user_id"],)).fetchone()
+        if not row:
+            return {"ignored": "account_unavailable"}
+        state = json.loads(row["state"])
+        try:
+            window = get_window(state, json.loads(job["payload"]))
+        except (DomainError, KeyError, TypeError):
+            return {"ignored": "window_unavailable"}
+        commitment = state.get("commitment") or {}
+        current_dt = now if isinstance(now, datetime) else datetime.fromtimestamp(now_epoch, timezone.utc)
+        eligible = (state.get("external_opt_in") and commitment.get("status") == "active"
+                    and commitment.get("voice_consent") is True and window.get("state") == "missed"
+                    and window.get("stake_status") == "AUTHORIZED" and current_dt <= dt(window["grace_deadline"]))
+        speech = str(form.get("SpeechResult", "")).strip().lower()
+        if (eligible and re.fullmatch(r"(yes|yes please|i will|i am coming back|i'll come back|हाँ|हां)[.! ]*", speech)
+                and window.get("recovery_state") != "Recommitted"):
+            act(state, "recommit", {"window_id": window["id"]}, current_dt)
+        if status == "completed" and eligible and not any(a.get("provider_id") == call_sid for a in window.get("attempts", [])):
+            window.setdefault("attempts", []).append({"channel": "call", "provider_id": call_sid, "at": iso(current_dt)})
+            event(state, "call.delivered", "A signed Twilio call-completed receipt was received.", current_dt)
+        elif status in {"no-answer", "busy", "failed"} and eligible:
+            event(state, "call.no_answer", "A signed Twilio callback reported that the reminder did not connect.", current_dt)
+            recent = db.execute("SELECT created_at FROM outbox WHERE user_id=? AND kind='call' "
+                                "AND status IN ('done','uncertain','processing') AND created_at>? ORDER BY created_at",
+                                (row["id"], now_epoch - 7 * 86400)).fetchall()
+            deadline = dt(window["grace_deadline"]).timestamp()
+            if window.get("recovery_state") == "VoiceIntervention" and len(recent) < 2:
+                retry_at = now_epoch + 86400
+                if retry_at < deadline:
+                    enqueue_job(db, f"call-retry:{window['id']}:1", row["id"], "call_retry",
+                                {"window_id": window["id"], "attempt": 1}, retry_at)
+                else:
+                    _queue_call_fallback(state, window, current_dt)
+            elif window.get("recovery_state") == "VoiceIntervention":
+                _queue_call_fallback(state, window, current_dt)
+        event(state, "call.callback", "Signed voice callback received. A spoken promise does not release a stake.", current_dt)
+        store.save(db, row["id"], state)
+        return {"duplicate": False, "status": status}
+
+
+def _queue_call_fallback(state, window, now):
+    external = bool(state.get("external_opt_in") and state.get("external_phone") == os.environ.get("GRITFIT_TEST_PHONE"))
+    message(state, "The call did not connect. You can reply in Gritfit or WhatsApp when you are ready; a message alone never verifies a workout.",
+            now, window_id=window["id"], external_eligible=external)
+    if external:
+        state["messages"][-1]["template_name"] = "voice_heads_up"
+        state["messages"][-1]["template_variables"] = [state.get("name", ""), state["commitment"].get("goal", "")]
+
+
+def run_call_retry(store, job, now=None):
+    now = datetime.now(timezone.utc) if now is None else now
+    now_epoch = now.timestamp() if isinstance(now, datetime) else float(now)
+    user_id = job.get("user_id")
+    payload = job.get("payload", {})
+    with store.connect() as db:
+        row = db.execute("SELECT state,demo FROM users WHERE id=?", (user_id,)).fetchone() if user_id else None
+        if not row or row["demo"]:
+            return
+        state = json.loads(row["state"])
+        try:
+            window = get_window(state, payload)
+        except (DomainError, KeyError, TypeError):
+            return
+        commitment = state.get("commitment") or {}
+        current_dt = now if isinstance(now, datetime) else datetime.fromtimestamp(now_epoch, timezone.utc)
+        retry_eligible = (state.get("external_opt_in") and commitment.get("status") == "active"
+                          and commitment.get("voice_consent") is True and window.get("state") == "missed"
+                          and window.get("stake_status") == "AUTHORIZED"
+                          and window.get("recovery_state") == "VoiceIntervention")
+        if not retry_eligible:
+            return
+        can_call = current_dt <= dt(window["grace_deadline"])
+        calls = db.execute("SELECT created_at FROM outbox WHERE user_id=? AND kind='call' "
+                           "AND status IN ('done','uncertain','processing') AND created_at>? ORDER BY created_at",
+                           (user_id, now_epoch - 7 * 86400)).fetchall()
+        last_day_calls = [r["created_at"] for r in calls if r["created_at"] > now_epoch - 86400]
+        if not can_call or len(calls) >= 2 or int(payload.get("attempt", 1)) > 1:
+            _queue_call_fallback(state, window, current_dt)
+            event(state, "call.fallback", "A reminder call was not retried; an in-app or approved message fallback is available.", current_dt)
+            store.save(db, user_id, state)
+            return
+        local = current_dt.astimezone(ZoneInfo(commitment.get("timezone", "UTC")))
+        next_allowed = current_dt.timestamp()
+        if local.hour < 8:
+            next_allowed = local.replace(hour=8, minute=0, second=0, microsecond=0).astimezone(timezone.utc).timestamp()
+        elif local.hour >= 21:
+            next_allowed = (local + timedelta(days=1)).replace(hour=8, minute=0, second=0, microsecond=0).astimezone(timezone.utc).timestamp()
+        if last_day_calls:
+            next_allowed = max(next_allowed, max(last_day_calls) + 86400)
+        if next_allowed > now_epoch + 1:
+            if next_allowed >= dt(window["grace_deadline"]).timestamp():
+                _queue_call_fallback(state, window, current_dt)
+                store.save(db, user_id, state)
+                return
+            key = f"call-retry:{window['id']}:1:defer:{int(next_allowed)}"
+            enqueue_job(db, key, user_id, "call_retry", payload, next_allowed)
+            return
+        queue(db, user_id, f"call-retry:{window['id']}:1", "call", {"window_id": window["id"]})
+        event(state, "call.retry_scheduled", "A bounded reminder call retry was queued within consent, quiet-hour and weekly limits.", current_dt)
+        store.save(db, user_id, state)
+
+
+def process_remote_recording_deletions(store, now=None):
+    now_epoch = time.time() if now is None else (now.timestamp() if isinstance(now, datetime) else float(now))
+    if (os.environ.get("GRITFIT_ENABLE_EXTERNAL", "").lower() != "true"
+            or not os.environ.get("TWILIO_ACCOUNT_SID") or not os.environ.get("TWILIO_AUTH_TOKEN")):
+        return False
+    with store.connect() as db:
+        # `next_attempt` doubles as a short lease so a process crash cannot strand a claim.
+        db.execute("UPDATE remote_recording_deletions SET status='pending' "
+                   "WHERE status='processing' AND next_attempt<=?", (now_epoch,))
+        row = db.execute("SELECT * FROM remote_recording_deletions WHERE status='pending' AND next_attempt<=? "
+                         "ORDER BY created_at LIMIT 1", (now_epoch,)).fetchone()
+        if not row:
+            return False
+        recording_sid = row["recording_sid"]
+        attempts = row["attempts"] + 1
+        db.execute("UPDATE remote_recording_deletions SET status='processing',attempts=?,next_attempt=? "
+                   "WHERE recording_sid=? AND status='pending'",
+                   (attempts, now_epoch + 300, recording_sid))
+    try:
+        Twilio().delete_recording(recording_sid)
+    except Exception as exc:
+        with store.connect() as db:
+            next_status = "manual" if attempts >= 12 else "pending"
+            delay = min(86400, 60 * (2 ** min(attempts, 10)))
+            db.execute("UPDATE remote_recording_deletions SET status=?,next_attempt=?,last_error=? WHERE recording_sid=?",
+                       (next_status, now_epoch + delay, type(exc).__name__[:80], recording_sid))
+    else:
+        with store.connect() as db:
+            db.execute("DELETE FROM remote_recording_deletions WHERE recording_sid=?", (recording_sid,))
+    return True
+
+
 class ExternalRuntime:
     def __init__(self, store):
         self.store = store
 
     def process_one(self):
         if os.environ.get("GRITFIT_ENABLE_EXTERNAL", "").lower() != "true":
+            return
+        if os.environ.get("GNANI_API_KEY") and os.environ.get("TWILIO_ACCOUNT_SID") and os.environ.get("TWILIO_AUTH_TOKEN"):
+            with self.store.connect() as db:
+                db.execute("UPDATE outbox SET status='pending' WHERE kind='recording_transcribe' AND status='waiting_config'")
+                db.execute("UPDATE call_recordings SET status='queued' WHERE status='waiting_provider' AND expires>?", (time.time(),))
+        if process_remote_recording_deletions(self.store):
             return
         with self.store.connect() as db:
             job = db.execute("SELECT * FROM outbox WHERE status='pending' ORDER BY created_at LIMIT 1").fetchone()
@@ -342,15 +629,71 @@ class ExternalRuntime:
                     raise ProviderError("Call is no longer allowed by the current recovery state or quiet hours.")
                 with self.store.connect() as db:
                     profile = db.execute("SELECT * FROM voice_profiles WHERE user_id=?", (user["id"],)).fetchone()
-                    recent = db.execute("SELECT count(*) FROM outbox WHERE user_id=? AND kind='call' AND status IN ('done','uncertain','processing') AND id<>? AND created_at>?", (user["id"], job["id"], time.time()-86400)).fetchone()[0]
-                    if not profile or profile["reason"] != c["reason"] or recent:
-                        raise ProviderError("Prepare the consented voice profile first; one call per day is allowed.")
+                    recent_day = db.execute("SELECT count(*) FROM outbox WHERE user_id=? AND kind='call' AND status IN ('done','uncertain','processing') AND id<>? AND created_at>?", (user["id"], job["id"], time.time()-86400)).fetchone()[0]
+                    recent_week = db.execute("SELECT count(*) FROM outbox WHERE user_id=? AND kind='call' AND status IN ('done','uncertain','processing') AND id<>? AND created_at>?", (user["id"], job["id"], time.time()-7*86400)).fetchone()[0]
+                    if not profile or profile["reason"] != c["reason"] or recent_day or recent_week >= 2:
+                        raise ProviderError("Prepare the consented voice profile first; one call per day and two per week are allowed.")
                     public = os.environ.get("GRITFIT_PUBLIC_URL", "").rstrip("/")
                     if not public.startswith("https://"):
                         raise ProviderError("A public HTTPS URL is required for calls.")
                     media_id = secrets.token_urlsafe(32)
                     db.execute("INSERT INTO call_media VALUES (?, ?, ?, ?)", (media_id, user["id"], time.time()+1200, w["id"]))
-                result = Twilio().call(phone, public + "/media/" + media_id, public + "/webhooks/twilio?job_id=" + quote(job["id"], safe=""))
+                callback = public + "/webhooks/twilio?job_id=" + quote(job["id"], safe="")
+                recording_callback = (public + "/webhooks/twilio/recording?job_id=" + quote(job["id"], safe="")
+                                      if s.get("call_recording_consent") is True else None)
+                result = Twilio().call(phone, public + "/media/" + media_id, callback,
+                                       recording_callback_url=recording_callback)
+            elif job["kind"] == "recording_transcribe":
+                recording_sid = str(p.get("recording_sid", ""))
+                with self.store.connect() as db:
+                    recording = db.execute("SELECT * FROM call_recordings WHERE recording_sid=? AND user_id=?",
+                                           (recording_sid, user["id"])).fetchone()
+                if (not os.environ.get("GNANI_API_KEY") or not os.environ.get("TWILIO_ACCOUNT_SID")
+                        or not os.environ.get("TWILIO_AUTH_TOKEN")):
+                    outcome, result = "waiting_config", {"detail": "Call transcription is waiting for Twilio and Gnani configuration."}
+                    with self.store.connect() as db:
+                        db.execute("UPDATE call_recordings SET status='waiting_provider' WHERE recording_sid=?", (recording_sid,))
+                else:
+                    if not recording or recording["expires"] <= time.time() or not _call_recording_is_allowed(
+                            s, {"window_id": recording["window_id"]}, datetime.now(timezone.utc)):
+                        with self.store.connect() as db:
+                            queue_remote_recording_delete(db, recording_sid)
+                            db.execute("UPDATE call_recordings SET status='revoked' WHERE recording_sid=?", (recording_sid,))
+                        raise ProviderError("Call recording consent or recovery eligibility was revoked.")
+                    audio, mime = Twilio().download_recording(recording_sid, max_bytes=CALL_RECORDING_MAX_BYTES)
+                    with self.store.connect() as db:
+                        latest = db.execute("SELECT state FROM users WHERE id=? AND demo=0", (user["id"],)).fetchone()
+                        still_allowed = bool(latest and db.execute(
+                            "SELECT 1 FROM call_recordings WHERE recording_sid=? AND user_id=? AND expires>?",
+                            (recording_sid, user["id"], time.time())).fetchone()
+                            and _call_recording_is_allowed(json.loads(latest["state"]),
+                                {"window_id": recording["window_id"]}, datetime.now(timezone.utc)))
+                    if not still_allowed:
+                        del audio
+                        with self.store.connect() as db:
+                            queue_remote_recording_delete(db, recording_sid)
+                        raise ProviderError("Call recording consent changed before transcription.")
+                    try:
+                        transcript = Gnani().transcribe(audio, mime)
+                    finally:
+                        del audio
+                    if not isinstance(transcript, str) or not transcript.strip():
+                        raise ProviderError("Gnani returned no call transcript.")
+                    with self.store.connect() as db:
+                        latest = db.execute("SELECT state FROM users WHERE id=? AND demo=0", (user["id"],)).fetchone()
+                        row = db.execute("SELECT * FROM call_recordings WHERE recording_sid=? AND user_id=? AND expires>?",
+                                         (recording_sid, user["id"], time.time())).fetchone()
+                        allowed = bool(latest and row and _call_recording_is_allowed(
+                            json.loads(latest["state"]), {"window_id": row["window_id"]}, datetime.now(timezone.utc)))
+                        if allowed:
+                            db.execute("UPDATE call_recordings SET status='transcribed',transcript=? WHERE recording_sid=?",
+                                       (transcript.strip()[:1000], recording_sid))
+                        else:
+                            db.execute("DELETE FROM call_recordings WHERE recording_sid=?", (recording_sid,))
+                        queue_remote_recording_delete(db, recording_sid)
+                    if not allowed:
+                        raise ProviderError("Call recording consent changed during transcription.")
+                    result = {"status": "transcribed"}
             elif job["kind"] in {"hold", "reconcile", "cancel", "capture"}:
                 with self.store.connect() as db:
                     stake = db.execute("SELECT * FROM external_stakes WHERE window_id=? AND user_id=?", (p["window_id"], user["id"])).fetchone()
@@ -384,18 +727,30 @@ class ExternalRuntime:
         with self.store.connect() as db:
             if not db.execute("SELECT 1 FROM users WHERE id=?", (user["id"],)).fetchone():
                 return
+            current = datetime.now(timezone.utc)
             # Store only receipt IDs and state, never tokens or full provider payloads.
             safe = {k: result[k] for k in ("sid", "status", "order_id", "detail") if k in result}
             db.execute("UPDATE outbox SET status=?,result=? WHERE id=?", (outcome, json.dumps(safe), job["id"]))
+            if job["kind"] == "recording_transcribe" and outcome not in {"done", "waiting_config"}:
+                db.execute("UPDATE call_recordings SET status='transcription_failed' WHERE recording_sid=? AND status<>'revoked'",
+                           (p.get("recording_sid", ""),))
+                queue_remote_recording_delete(db, p.get("recording_sid", ""), current)
             latest = db.execute("SELECT state FROM users WHERE id=?", (user["id"],)).fetchone()
             latest_state = json.loads(latest["state"])
-            current = datetime.now(timezone.utc)
+            if job["kind"] == "call" and outcome == "blocked":
+                try:
+                    window = get_window(latest_state, p)
+                    _queue_call_fallback(latest_state, window, current)
+                    event(latest_state, "call.fallback", "A reminder call was unavailable; an in-app or approved message fallback is available.", current)
+                except (DomainError, KeyError, TypeError):
+                    pass
             if outcome == "done" and job["kind"] in {"hold", "reconcile", "cancel", "capture"}:
                 db.execute("UPDATE external_stakes SET order_id=COALESCE(?,order_id),status=?,checkout_url=? WHERE window_id=? AND user_id=?",
                            (result.get("order_id"), result.get("status", "CREATED" if job["kind"] == "hold" else "UNKNOWN"), result.get("redirect_url") or result.get("challenge_url"), p["window_id"], user["id"]))
             if outcome == "uncertain" and job["kind"] in {"hold", "cancel", "capture"}:
                 db.execute("UPDATE external_stakes SET status='UNKNOWN' WHERE window_id=? AND user_id=?", (p["window_id"], user["id"]))
-            event(latest_state, "provider." + outcome, job["kind"] + ": " + (safe.get("detail") or "Provider request processed; see connection receipts."), current)
+            if job["kind"] != "recording_transcribe":
+                event(latest_state, "provider." + outcome, job["kind"] + ": " + (safe.get("detail") or "Provider request processed; see connection receipts."), current)
             self.store.save(db, user["id"], latest_state)
             if outcome == "done" and job["kind"] == "whatsapp" and result.get("sid"):
                 record_whatsapp_delivery(db, self.store, result["sid"], current)
@@ -435,6 +790,8 @@ def register_integrations(app, store, identity, load, body):
                 db.execute("UPDATE outbox SET status='blocked' WHERE user_id=? AND status='pending'", (row["id"],))
                 db.execute("DELETE FROM voice_profiles WHERE user_id=?", (row["id"],))
                 db.execute("DELETE FROM call_media WHERE user_id=?", (row["id"],))
+                s["call_recording_consent"] = False
+                forget_call_recordings(db, row["id"], now)
             event(s, "integrations.consent", "External pilot sharing enabled." if enabled else "External sharing disabled and cloned profile removed.", now)
             store.save(db, row["id"], s)
             return body(row, s, now)
@@ -579,35 +936,27 @@ def register_integrations(app, store, identity, load, body):
         callback_url = public + "/webhooks/twilio" + ("?" + request.url.query if request.url.query else "")
         if not public or not Twilio.valid_signature(callback_url, form_values, request.headers.get("x-twilio-signature"), os.environ.get("TWILIO_AUTH_TOKEN", "")):
             raise HTTPException(401, "Invalid callback signature.")
-        sid = form.get("CallSid", "")
         receipt = hashlib.sha256(json.dumps(form_values, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-        with store.connect() as db:
-            inserted = db.execute("INSERT OR IGNORE INTO webhook_receipts VALUES ('twilio', ?, ?)", (receipt, time.time()))
-            if inserted.rowcount:
-                job_id = request.query_params.get("job_id")
-                candidates = db.execute("SELECT * FROM outbox WHERE kind='call' AND id=?", (job_id,)).fetchall() if job_id else db.execute("SELECT * FROM outbox WHERE kind='call' AND status='done'").fetchall()
-                for job in candidates:
-                    if not job_id and json.loads(job["result"] or "{}").get("sid") != sid:
-                        continue
-                    row = db.execute("SELECT * FROM users WHERE id=?", (job["user_id"],)).fetchone()
-                    if not row:
-                        continue
-                    s, now = load(row)
-                    if not s.get("external_opt_in"):
-                        continue
-                    w = get_window(s, json.loads(job["payload"]))
-                    if (form.get("CallStatus", "").lower() == "completed" and sid
-                            and s["commitment"]["status"] == "active" and w["state"] == "missed"
-                            and w["stake_status"] == "AUTHORIZED" and now <= dt(w["grace_deadline"])
-                            and not any(a.get("provider_id") == sid for a in w["attempts"])):
-                        w["attempts"].append({"channel": "call", "provider_id": sid, "at": iso(now)})
-                        event(s, "call.delivered", "A signed Twilio call-completed receipt was received.", now)
-                    speech = form.get("SpeechResult", "").strip().lower()
-                    if re.fullmatch(r"(yes|yes please|i will|i am coming back|i'll come back|हाँ|हां)[.! ]*", speech) and w["state"] == "missed" and w["recovery_state"] != "Recommitted":
-                        act(s, "recommit", {"window_id": w["id"]}, now)
-                    event(s, "call.callback", "Signed voice callback received. A spoken promise does not release a stake.", now)
-                    store.save(db, row["id"], s)
+        result = process_twilio_call_status(store, request.query_params.get("job_id", ""), form,
+                                           now=datetime.now(timezone.utc), receipt_id=receipt)
+        if result.get("ignored") in {"unknown_call", "call_sid_mismatch", "account_unavailable", "window_unavailable"}:
+            raise HTTPException(404, "Call callback could not be correlated.")
         return Response('<Response><Say>Thank you. Your next step is waiting in Gritfit.</Say></Response>', media_type="application/xml")
+
+    @app.post("/webhooks/twilio/recording")
+    async def inbound_twilio_recording(request: Request):
+        raw = await request.body()
+        form_values = parse_qs(raw.decode(errors="replace"), keep_blank_values=True)
+        form = {key: values[-1] for key, values in form_values.items()}
+        public = os.environ.get("GRITFIT_PUBLIC_URL", "").rstrip("/")
+        callback_url = public + "/webhooks/twilio/recording" + ("?" + request.url.query if request.url.query else "")
+        if not public or not Twilio.valid_signature(callback_url, form_values,
+                request.headers.get("x-twilio-signature"), os.environ.get("TWILIO_AUTH_TOKEN", "")):
+            raise HTTPException(401, "Invalid recording callback signature.")
+        try:
+            return process_twilio_recording(store, request.query_params.get("job_id", ""), form)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
 
     @app.get("/media/{media_id}")
     def call_audio(media_id: str):
