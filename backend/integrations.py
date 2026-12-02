@@ -9,8 +9,9 @@ import os
 import re
 import secrets
 import time
-from datetime import timedelta
-from urllib.parse import parse_qs
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+from urllib.parse import parse_qs, quote
 from fastapi import HTTPException, Request
 from fastapi.responses import PlainTextResponse, Response
 from .domain import DomainError, act, dt, event, get_window, iso, message, uid
@@ -61,7 +62,13 @@ def enqueue(db, user_id, s):
             queue(db, user_id, "call:" + intervention["id"], "call", {"window_id": intervention["window_id"]})
     for w in s["windows"]:
         stake = db.execute("SELECT * FROM external_stakes WHERE window_id=? AND user_id=?", (w["id"], user_id)).fetchone()
-        if not stake or stake["status"] != "AUTHORIZED":
+        if not stake:
+            continue
+        if stake["status"] in {"CREATED", "PENDING", "UNKNOWN"}:
+            hold = db.execute("SELECT status FROM outbox WHERE id=?", ("hold:" + w["id"],)).fetchone()
+            if hold and hold["status"] in {"done", "uncertain"}:
+                queue(db, user_id, "reconcile:" + w["id"] + ":" + str(int(time.time() // 300)), "reconcile", {"window_id": w["id"]})
+        if stake["status"] != "AUTHORIZED":
             continue
         if w["state"] == "completed" or w["state"] == "cancelled":
             queue(db, user_id, "cancel:" + w["id"], "cancel", {"window_id": w["id"]})
@@ -97,9 +104,9 @@ class ExternalRuntime:
             elif job["kind"] == "call":
                 c = s["commitment"]
                 w = get_window(s, p)
-                current = dt(s["clock"]) if s["demo"] else __import__('datetime').datetime.now(__import__('datetime').timezone.utc)
-                local_hour = current.astimezone(__import__('zoneinfo').ZoneInfo(c["timezone"])).hour
-                if not c["voice_consent"] or w["recovery_state"] != "VoiceIntervention" or not 8 <= local_hour < 21 or current > dt(w["grace_deadline"]):
+                current = dt(s["clock"]) if s["demo"] else datetime.now(timezone.utc)
+                local_hour = current.astimezone(ZoneInfo(c["timezone"])).hour
+                if c["status"] != "active" or w["state"] != "missed" or w["stake_status"] != "AUTHORIZED" or not c["voice_consent"] or w["recovery_state"] != "VoiceIntervention" or not 8 <= local_hour < 21 or current > dt(w["grace_deadline"]):
                     raise ProviderError("Call is no longer allowed by the current recovery state or quiet hours.")
                 with self.store.connect() as db:
                     profile = db.execute("SELECT * FROM voice_profiles WHERE user_id=?", (user["id"],)).fetchone()
@@ -111,7 +118,7 @@ class ExternalRuntime:
                         raise ProviderError("A public HTTPS URL is required for calls.")
                     media_id = secrets.token_urlsafe(32)
                     db.execute("INSERT INTO call_media VALUES (?, ?, ?, ?)", (media_id, user["id"], time.time()+1200, w["id"]))
-                result = Twilio().call(phone, public + "/media/" + media_id, public + "/webhooks/twilio")
+                result = Twilio().call(phone, public + "/media/" + media_id, public + "/webhooks/twilio?job_id=" + quote(job["id"], safe=""))
             elif job["kind"] in {"hold", "reconcile", "cancel", "capture"}:
                 with self.store.connect() as db:
                     stake = db.execute("SELECT * FROM external_stakes WHERE window_id=? AND user_id=?", (p["window_id"], user["id"])).fetchone()
@@ -119,7 +126,10 @@ class ExternalRuntime:
                     raise ProviderError("No sandbox stake exists for this session.")
                 pine = PineLabs()
                 if job["kind"] == "hold":
-                    result = pine.create(stake["reference"], stake["amount_paise"])
+                    w = get_window(s, p)
+                    if s["commitment"]["status"] != "active" or w["stake_status"] != "AUTHORIZED" or w["state"] in {"completed", "cancelled"} or time.time() > dt(w["grace_deadline"]).timestamp():
+                        raise ProviderError("Sandbox hold blocked because the session was paused, settled or expired.")
+                    result = pine.checkout(stake["reference"], stake["amount_paise"], callback_url=os.environ.get("GRITFIT_PUBLIC_URL") or None)
                 elif job["kind"] == "reconcile":
                     result = pine.by_reference(stake["reference"])
                 elif job["kind"] == "cancel":
@@ -147,11 +157,12 @@ class ExternalRuntime:
             db.execute("UPDATE outbox SET status=?,result=? WHERE id=?", (outcome, json.dumps(safe), job["id"]))
             latest = db.execute("SELECT state FROM users WHERE id=?", (user["id"],)).fetchone()
             latest_state = json.loads(latest["state"])
-            from datetime import datetime, timezone
             current = datetime.now(timezone.utc)
             if outcome == "done" and job["kind"] in {"hold", "reconcile", "cancel", "capture"}:
                 db.execute("UPDATE external_stakes SET order_id=COALESCE(?,order_id),status=?,checkout_url=? WHERE window_id=? AND user_id=?",
-                           (result.get("order_id"), result.get("status", "UNKNOWN"), result.get("challenge_url"), p["window_id"], user["id"]))
+                           (result.get("order_id"), result.get("status", "CREATED" if job["kind"] == "hold" else "UNKNOWN"), result.get("redirect_url") or result.get("challenge_url"), p["window_id"], user["id"]))
+            if outcome == "uncertain" and job["kind"] in {"hold", "cancel", "capture"}:
+                db.execute("UPDATE external_stakes SET status='UNKNOWN' WHERE window_id=? AND user_id=?", (p["window_id"], user["id"]))
             if outcome == "done" and job["kind"] in {"whatsapp", "call"}:
                 w = next((w for w in latest_state["windows"] if w["id"] == p.get("window_id")), None)
                 if not w:
@@ -212,6 +223,9 @@ def register_integrations(app, store, identity, load, body):
             if not sample:
                 raise DomainError("Record your own reason first.")
             user_id, reason = row["id"], s["commitment"]["reason"]
+            source_hash = hashlib.sha256(sample["content"]).digest()
+            revision = s.get("voice_revision")
+            consented_at = s.get("external_consented_at")
         try:
             gnani = Gnani()
             embedding = gnani.embedding(sample["content"], sample["mime"])
@@ -221,7 +235,8 @@ def register_integrations(app, store, identity, load, body):
         with store.connect() as db:
             row = identity(db, request, True)
             s, now = load(row)
-            if not s.get("external_opt_in") or not s["commitment"]["voice_consent"]:
+            current_sample = db.execute("SELECT content FROM voice_samples WHERE user_id=?", (user_id,)).fetchone()
+            if row["id"] != user_id or not s.get("external_opt_in") or not s["commitment"]["voice_consent"] or not s["voice_available"] or s.get("voice_revision") != revision or s.get("external_consented_at") != consented_at or not current_sample or not secrets.compare_digest(hashlib.sha256(current_sample["content"]).digest(), source_hash):
                 raise DomainError("Consent changed during synthesis. Audio was discarded.")
             db.execute("INSERT OR REPLACE INTO voice_profiles VALUES (?, ?, ?, ?)", (user_id, json.dumps(embedding), audio, reason))
             event(s, "voice.profile_created", "Gnani voice profile prepared from consented original recording.", now)
@@ -301,17 +316,21 @@ def register_integrations(app, store, identity, load, body):
     @app.post("/webhooks/twilio")
     async def inbound_twilio(request: Request):
         raw = await request.body()
-        form = {k: v[-1] for k, v in parse_qs(raw.decode(errors="replace")).items()}
+        form_values = parse_qs(raw.decode(errors="replace"), keep_blank_values=True)
+        form = {k: v[-1] for k, v in form_values.items()}
         public = os.environ.get("GRITFIT_PUBLIC_URL", "").rstrip("/")
-        if not public or not Twilio.valid_signature(public + "/webhooks/twilio", form, request.headers.get("x-twilio-signature"), os.environ.get("TWILIO_AUTH_TOKEN", "")):
+        callback_url = public + "/webhooks/twilio" + ("?" + request.url.query if request.url.query else "")
+        if not public or not Twilio.valid_signature(callback_url, form_values, request.headers.get("x-twilio-signature"), os.environ.get("TWILIO_AUTH_TOKEN", "")):
             raise HTTPException(401, "Invalid callback signature.")
         sid = form.get("CallSid", "")
-        receipt = hashlib.sha256(raw).hexdigest()
+        receipt = hashlib.sha256(json.dumps(form_values, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         with store.connect() as db:
             inserted = db.execute("INSERT OR IGNORE INTO webhook_receipts VALUES ('twilio', ?, ?)", (receipt, time.time()))
             if inserted.rowcount:
-                for job in db.execute("SELECT * FROM outbox WHERE kind='call' AND status='done'").fetchall():
-                    if json.loads(job["result"] or "{}").get("sid") != sid:
+                job_id = request.query_params.get("job_id")
+                candidates = db.execute("SELECT * FROM outbox WHERE kind='call' AND id=?", (job_id,)).fetchall() if job_id else db.execute("SELECT * FROM outbox WHERE kind='call' AND status='done'").fetchall()
+                for job in candidates:
+                    if not job_id and json.loads(job["result"] or "{}").get("sid") != sid:
                         continue
                     row = db.execute("SELECT * FROM users WHERE id=?", (job["user_id"],)).fetchone()
                     if not row:
@@ -321,7 +340,7 @@ def register_integrations(app, store, identity, load, body):
                         continue
                     w = get_window(s, json.loads(job["payload"]))
                     speech = form.get("SpeechResult", "").strip().lower()
-                    if re.fullmatch(r"(yes|yes please|i will|i am coming back|i'll come back|हाँ|हां)[.! ]*", speech) and w["state"] == "missed":
+                    if re.fullmatch(r"(yes|yes please|i will|i am coming back|i'll come back|हाँ|हां)[.! ]*", speech) and w["state"] == "missed" and w["recovery_state"] != "Recommitted":
                         act(s, "recommit", {"window_id": w["id"]}, now)
                     event(s, "call.completed", "Signed voice callback received. A spoken promise does not release a stake.", now)
                     store.save(db, row["id"], s)

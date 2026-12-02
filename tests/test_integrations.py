@@ -8,6 +8,8 @@ from pathlib import Path
 from unittest.mock import patch
 from fastapi.testclient import TestClient
 from backend.app import create_app
+from backend.domain import act, seed_demo
+from backend.integrations import ExternalRuntime, queue
 
 
 class ExternalConnections(unittest.TestCase):
@@ -46,6 +48,21 @@ class ExternalConnections(unittest.TestCase):
             self.client.post('/api/lab',json={'step':step},headers=headers)
         with self.app.state.store.connect() as db:
             self.assertEqual(db.execute('SELECT count(*) FROM outbox').fetchone()[0],0)
+
+    def test_queued_hold_is_blocked_if_commitment_paused(self):
+        state=seed_demo();state.update(external_consented_at=state['clock'],demo=False,clock=None,external_opt_in=True,external_phone='+911111111111')
+        act(state,'pause',{},__import__('datetime').datetime.now(__import__('datetime').timezone.utc))
+        user_id='test-user';window_id=state['windows'][0]['id']
+        with self.app.state.store.connect() as db:
+            db.execute('INSERT INTO users VALUES (?, NULL, NULL, ?, 0, 0)',(user_id,json.dumps(state)))
+            db.execute("INSERT INTO external_stakes VALUES (?, ?, ?, NULL, 100, 'CREATED', NULL)",(window_id,user_id,'test-ref'))
+            queue(db,user_id,'hold-test','hold',{'window_id':window_id})
+        class ForbiddenProvider:
+            def checkout(self,*args,**kwargs):raise AssertionError('A paused plan must never create a provider hold')
+        with patch.dict(os.environ,{'GRITFIT_ENABLE_EXTERNAL':'true'}),patch('backend.integrations.PineLabs',ForbiddenProvider):
+            ExternalRuntime(self.app.state.store).process_one()
+        with self.app.state.store.connect() as db:
+            self.assertEqual(db.execute("SELECT status FROM outbox WHERE id='hold-test'").fetchone()[0],'blocked')
 
 
 if __name__=='__main__':unittest.main()

@@ -155,6 +155,12 @@ class RecoveryRules(unittest.TestCase):
         with self.assertRaises(DomainError):
             create_commitment(empty_state("A"), payload, NOW)
 
+    def test_recovery_grace_is_24_elapsed_hours_across_dst(self):
+        s=empty_state('A')
+        create_commitment(s,{'goal':'Evening movement','reason':'I want to feel more energy.','days':[5], 'time':'20:00','timezone':'Europe/Berlin','duration_minutes':20,'stake':100},datetime(2027,3,27,12,tzinfo=timezone.utc))
+        w=s['windows'][0]
+        self.assertEqual((datetime.fromisoformat(w['grace_deadline'])-datetime.fromisoformat(w['closes_at'])).total_seconds(),86400)
+
 
 if __name__ == "__main__":
     unittest.main()

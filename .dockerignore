@@ -1,0 +1,10 @@
+.git
+.env
+.env.*
+.venv
+data
+__pycache__
+*.docx
+android
+tests
+docs

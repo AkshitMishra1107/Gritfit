@@ -22,6 +22,7 @@ from .store import Store
 from .devices import register_devices
 from .providers import provider_status
 from .integrations import register_integrations
+from .agent import GuardedTools, model_reply
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -241,23 +242,54 @@ def create_app(db_path=None):
         text = str(p.get("text", "")).strip()
         if not 1 <= len(text) <= 1000:
             raise HTTPException(400, "Write a message of up to 1000 characters.")
-        def send(s, now, db, row):
-            recent = [m for m in s["messages"] if m["direction"] == "inbound" and dt(m["created_at"]) > now - timedelta(minutes=1)]
-            if len(recent) >= 10:
-                raise HTTPException(429, "Take a moment. You can send another message in a minute.")
+        limit(request, "messages", 60)
+        with store.connect() as db:
+            row = identity(db, request, True)
+            s, now = load(row)
+            user_id = row["id"]
             message(s, text, now, "inbound")
-            word = text.lower()
-            if any(w in word for w in ["done", "finished", "complete"]):
-                reply = "I've heard your check-in. A message is a self-report; open your session and use its timer to record app completion evidence. Your points stay held until then."
-            elif any(w in word for w in ["tired", "busy", "miss", "hard", "can't"]):
-                reply = "Some days are harder to make room for. You can use the 24-hour recovery window or pause your plan in settings. Your next small step is enough."
-            elif any(w in word for w in ["reason", "why", "motivat"]):
-                reply = ("Here are your exact words: “" + s["commitment"]["reason"] + "”") if s["commitment"] else "Start by telling me what moving more would make possible for you. You can save it with your first commitment."
-            else:
-                reply = "I'm your local, rule-based recovery coach. I can help you find your next session, remember your reason, or understand your recovery window. Your dashboard has the next step."
+            event(s, "message.received", "In-app message received; provider delivery requires the external outbox.", now)
+            store.save(db, user_id, s)
+        # Slow inference runs on a detached snapshot without holding SQLite's writer.
+        snapshot = json.loads(json.dumps(s))
+        intentions = []
+        proposed = model_reply(snapshot, now, text, intentions)
+        if not proposed:
+            intentions = []
+        word = text.lower()
+        if any(w in word for w in ["done", "finished", "complete"]):
+            fallback = "I've heard your check-in. A message is a self-report; open your session and use its timer to record app completion evidence. Your points stay held until then."
+        elif any(w in word for w in ["tired", "busy", "miss", "hard", "can't"]):
+            fallback = "Some days are harder to make room for. You can use the 24-hour recovery window or pause your plan in settings. Your next small step is enough."
+        elif any(w in word for w in ["reason", "why", "motivat"]):
+            fallback = ("Here are your exact words: “" + s["commitment"]["reason"] + "”") if s["commitment"] else "Start by telling me what moving more would make possible for you. You can save it with your first commitment."
+        else:
+            fallback = "I'm your local, rule-based recovery coach. I can help you find your next session, remember your reason, or understand your recovery window. Your dashboard has the next step."
+        with store.connect() as db:
+            row = identity(db, request, True)
+            if row["id"] != user_id:
+                raise HTTPException(409, "Account changed while responding. Reload to continue.")
+            s, now = load(row)
+            reply = proposed or fallback
+            for run in snapshot["agent_runs"]:
+                if run["action"] in {"claude_reply", "ollama_reply", "safe_text_fallback"} and not any(r["id"] == run["id"] for r in s["agent_runs"]):
+                    s["agent_runs"].append(run)
+            if proposed:
+                candidate = json.loads(json.dumps(s))
+                tools = GuardedTools(candidate, now)
+                accepted = True
+                for name, args in intentions:
+                    try:
+                        tools.execute(name, args)
+                    except DomainError:
+                        accepted = False
+                        reply = "Your plan changed while I was responding. Your dashboard has the current next step."
+                        break
+                if accepted:
+                    s = candidate
             message(s, reply, now)
-            event(s, "message.received", "In-app message received; no external message was sent.", now)
-        return mutate(request, send)
+            store.save(db, user_id, s)
+            return body(row, s, now)
 
     @app.post("/api/settings")
     def settings(p: dict, request: Request):
@@ -273,8 +305,13 @@ def create_app(db_path=None):
                         if type(p[key]) is not bool:
                             raise DomainError("Consent must be on or off.")
                         s["commitment"][key] = p[key]
+                        if key == "voice_consent":
+                            s["voice_revision"] = uid()
                 if p.get("voice_consent") is False:
                     db.execute("DELETE FROM voice_samples WHERE user_id=?", (row["id"],))
+                    db.execute("DELETE FROM voice_profiles WHERE user_id=?", (row["id"],))
+                    db.execute("DELETE FROM call_media WHERE user_id=?", (row["id"],))
+                    db.execute("UPDATE outbox SET status='blocked' WHERE user_id=? AND kind='call' AND status='pending'", (row["id"],))
                     s["voice_available"] = False
                 if p.get("usage_consent") is False:
                     s["usage"] = []
@@ -291,7 +328,10 @@ def create_app(db_path=None):
             if not s["commitment"] or not s["commitment"]["voice_consent"]:
                 raise DomainError("Enable recording consent in your commitment first.")
             db.execute("INSERT OR REPLACE INTO voice_samples VALUES (?, ?, ?, ?)", (row["id"], audio, mime, s["commitment"]["reason"]))
+            db.execute("DELETE FROM voice_profiles WHERE user_id=?", (row["id"],))
+            db.execute("DELETE FROM call_media WHERE user_id=?", (row["id"],))
             s["voice_available"] = True
+            s["voice_revision"] = uid()
             event(s, "voice.recorded", "Original voice recording saved privately. No clone was created.", now)
         return mutate(request, upload)
 
@@ -309,7 +349,10 @@ def create_app(db_path=None):
     def delete_voice(request: Request):
         def remove(s, now, db, row):
             db.execute("DELETE FROM voice_samples WHERE user_id=?", (row["id"],))
+            db.execute("DELETE FROM voice_profiles WHERE user_id=?", (row["id"],))
+            db.execute("DELETE FROM call_media WHERE user_id=?", (row["id"],))
             s["voice_available"] = False
+            s["voice_revision"] = uid()
             event(s, "voice.deleted", "Voice recording deleted.", now)
         return mutate(request, remove)
 
@@ -372,7 +415,12 @@ def create_app(db_path=None):
             row = identity(db, request)
             state, now = load(row)
             sample = db.execute("SELECT * FROM voice_samples WHERE user_id=?", (row["id"],)).fetchone()
+            profile = db.execute("SELECT * FROM voice_profiles WHERE user_id=?", (row["id"],)).fetchone()
             return JSONResponse({"version": 1, "exported_at": iso(utcnow()), "email": row["email"], "state": state,
+                                 "devices": [dict(d) for d in db.execute("SELECT id,name,created_at,last_sync,revoked FROM devices WHERE user_id=?", (row["id"],))],
+                                 "external_stakes": [dict(d) for d in db.execute("SELECT * FROM external_stakes WHERE user_id=?", (row["id"],))],
+                                 "provider_receipts": [dict(d) for d in db.execute("SELECT id,kind,status,result,created_at FROM outbox WHERE user_id=?", (row["id"],))],
+                                 "voice_profile": {"embedding": json.loads(profile["embedding"]), "reason": profile["reason"], "audio_base64": base64.b64encode(profile["audio"]).decode()} if profile else None,
                                  "voice": {"mime": sample["mime"], "reason": sample["reason"], "base64": base64.b64encode(sample["content"]).decode()} if sample else None},
                                 headers={"Content-Disposition": 'attachment; filename="gritfit-export.json"'})
 

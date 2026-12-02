@@ -9,6 +9,7 @@ import hmac
 import os
 from datetime import datetime, timezone
 from urllib.parse import quote
+from uuid import uuid4
 from xml.sax.saxutils import escape
 
 import httpx
@@ -16,6 +17,10 @@ import httpx
 
 class ProviderError(RuntimeError):
     pass
+
+
+class ProviderNotConfigured(ProviderError):
+    """The adapter lacks its private server configuration."""
 
 
 class Provider:
@@ -29,24 +34,39 @@ class Provider:
         if self.config.get("GRITFIT_ENABLE_EXTERNAL", "").lower() != "true":
             raise ProviderError("External services are disabled. Local mode continues to work.")
         if any(not self.config.get(k) for k in self.keys):
-            raise ProviderError("Provider is not configured. Add its private server environment variables.")
+            raise ProviderNotConfigured("Provider is not configured. Add its private server environment variables.")
+
+    @staticmethod
+    def unexpected(method):
+        if method.upper() not in {"GET", "HEAD", "OPTIONS"}:
+            return ProviderError("Provider returned an unexpected response; outcome is unknown. Reconcile before retrying.")
+        return ProviderError("Provider returned an unexpected response.")
 
     def request(self, method, url, **kwargs):
         self.enabled()
         try:
+            kwargs.setdefault("timeout", 15)
+            kwargs.setdefault("follow_redirects", False)
             response = self.client.request(method, url, **kwargs)
             response.raise_for_status()
             return response
         except httpx.TimeoutException:
             raise ProviderError("Provider timeout; outcome may be unknown. Reconcile before retrying.") from None
-        except httpx.HTTPError:
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code >= 500 and method.upper() not in {"GET", "HEAD", "OPTIONS"}:
+                raise ProviderError("Provider server error; outcome is unknown. Reconcile before retrying.") from None
             raise ProviderError("Provider rejected the request or is unavailable. Check its dashboard; no automatic mutation retry was made.") from None
+        except httpx.HTTPError:
+            raise ProviderError("Provider connection failed; outcome may be unknown. Reconcile before retrying.") from None
 
     def json(self, method, url, **kwargs):
         try:
-            return self.request(method, url, **kwargs).json()
+            result = self.request(method, url, **kwargs).json()
         except ValueError:
-            raise ProviderError("Provider returned an unexpected response.") from None
+            raise self.unexpected(method) from None
+        if not isinstance(result, dict):
+            raise self.unexpected(method)
+        return result
 
 
 class Gnani(Provider):
@@ -59,7 +79,8 @@ class Gnani(Provider):
     def embedding(self, audio, mime):
         result = self.json("POST", self.base + "/api/v1/tts/voice-clone/embeddings",
                            headers=self.headers(), files={"audio_file": ("reason.wav", audio, mime)})
-        embedding = result.get("data", {}).get("voice_clone_embedding")
+        data = result.get("data")
+        embedding = data.get("voice_clone_embedding") if isinstance(data, dict) else None
         if not isinstance(embedding, dict) or not embedding.get("embedding"):
             raise ProviderError("Gnani did not return a voice embedding.")
         return embedding
@@ -97,16 +118,20 @@ class PineLabs(Provider):
     # UAT is deliberate: no code in this version can target real payment rails.
     base = "https://pluraluat.v2.pinepg.in"
 
+    @staticmethod
+    def correlation():
+        return {"Request-ID": str(uuid4()), "Request-Timestamp": datetime.now(timezone.utc).isoformat()}
+
     def headers(self):
-        result = self.json("POST", self.base + "/api/auth/v1/token", json={
+        result = self.json("POST", self.base + "/api/auth/v1/token", headers=self.correlation(), json={
             "client_id": self.config.get("PINELABS_CLIENT_ID", ""),
             "client_secret": self.config.get("PINELABS_CLIENT_SECRET", ""), "grant_type": "client_credentials"})
-        if not result.get("access_token"):
+        if not isinstance(result.get("access_token"), str) or not result["access_token"]:
             raise ProviderError("Pine Labs did not return an access token.")
-        return {"Authorization": "Bearer " + result["access_token"],
-                "Request-Timestamp": datetime.now(timezone.utc).isoformat()}
+        return {"Authorization": "Bearer " + result["access_token"], **self.correlation()}
 
-    def create(self, reference, amount_paise, customer=None, callback_url=None):
+    @staticmethod
+    def order_payload(reference, amount_paise, customer=None, callback_url=None):
         if type(amount_paise) is not int or not 1 <= amount_paise <= 100000:
             raise ProviderError("Sandbox stake must be 1–100000 paise.")
         if not reference or len(reference) > 50:
@@ -117,22 +142,42 @@ class PineLabs(Provider):
             payload["purchase_details"] = {"customer": customer}
         if callback_url:
             payload["callback_url"] = callback_url
-        return self.json("POST", self.base + "/api/pay/v1/orders", headers=self.headers(), json=payload).get("data", {})
+        return payload
+
+    def order_receipt(self, result, method):
+        data = result.get("data")
+        if not isinstance(data, dict) or not isinstance(data.get("order_id"), str) or not data["order_id"] or not isinstance(data.get("status"), str) or not data["status"]:
+            raise self.unexpected(method)
+        return {key: data[key] for key in ("order_id", "status", "challenge_url") if key in data}
+
+    def create(self, reference, amount_paise, customer=None, callback_url=None):
+        """Create a payment order; this does not authorize a customer's card."""
+        payload = self.order_payload(reference, amount_paise, customer, callback_url)
+        return self.order_receipt(self.json("POST", self.base + "/api/pay/v1/orders", headers=self.headers(), json=payload), "POST")
+
+    def checkout(self, reference, amount_paise, customer=None, callback_url=None):
+        """Create a UAT hosted checkout link for card pre-authorization."""
+        payload = self.order_payload(reference, amount_paise, customer, callback_url)
+        payload["integration_mode"] = "REDIRECT"
+        result = self.json("POST", self.base + "/api/checkout/v1/orders", headers=self.headers(), json=payload)
+        if not isinstance(result.get("order_id"), str) or not result["order_id"] or not isinstance(result.get("redirect_url"), str) or not result["redirect_url"].startswith("https://") or result.get("response_code") != 200:
+            raise self.unexpected("POST")
+        return {"order_id": result["order_id"], "redirect_url": result["redirect_url"], "status": "CREATED"}
 
     def get(self, order_id):
-        return self.json("GET", self.base + "/api/pay/v1/orders/" + quote(order_id, safe=""), headers=self.headers()).get("data", {})
+        return self.order_receipt(self.json("GET", self.base + "/api/pay/v1/orders/" + quote(order_id, safe=""), headers=self.headers()), "GET")
 
     def by_reference(self, reference):
-        return self.json("GET", self.base + "/api/pay/v1/orders/reference/" + quote(reference, safe=""), headers=self.headers()).get("data", {})
+        return self.order_receipt(self.json("GET", self.base + "/api/pay/v1/orders/reference/" + quote(reference, safe=""), headers=self.headers()), "GET")
 
     def cancel(self, order_id):
-        return self.json("PUT", self.base + "/api/pay/v1/orders/" + quote(order_id, safe="") + "/cancel", headers=self.headers()).get("data", {})
+        return self.order_receipt(self.json("PUT", self.base + "/api/pay/v1/orders/" + quote(order_id, safe="") + "/cancel", headers=self.headers()), "PUT")
 
     def capture(self, order_id, amount_paise, reference):
         if type(amount_paise) is not int or not 1 <= amount_paise <= 100000:
             raise ProviderError("Invalid capture amount.")
-        return self.json("PUT", self.base + "/api/pay/v1/orders/" + quote(order_id, safe="") + "/capture", headers=self.headers(),
-                         json={"merchant_capture_reference": reference, "capture_amount": {"value": amount_paise, "currency": "INR"}}).get("data", {})
+        return self.order_receipt(self.json("PUT", self.base + "/api/pay/v1/orders/" + quote(order_id, safe="") + "/capture", headers=self.headers(),
+                         json={"merchant_capture_reference": reference, "capture_amount": {"value": amount_paise, "currency": "INR"}}), "PUT")
 
 
 class WhatsApp(Provider):
@@ -157,8 +202,15 @@ class WhatsApp(Provider):
             "name": template, "language": {"code": language}}}
         if variables:
             body["template"]["components"] = [{"type": "body", "parameters": [{"type": "text", "text": str(v)} for v in variables]}]
-        return self.json("POST", f"https://graph.facebook.com/{version}/{self.config['WHATSAPP_PHONE_NUMBER_ID']}/messages",
+        result = self.json("POST", f"https://graph.facebook.com/{version}/{self.config['WHATSAPP_PHONE_NUMBER_ID']}/messages",
                          headers={"Authorization": "Bearer " + self.config["WHATSAPP_TOKEN"]}, json=body)
+        messages = result.get("messages")
+        if not isinstance(messages, list) or not messages or not isinstance(messages[0], dict) or not isinstance(messages[0].get("id"), str) or not messages[0]["id"]:
+            raise self.unexpected("POST")
+        status = messages[0].get("message_status", "accepted")
+        if status not in {"accepted", "held_for_quality_assessment", "paused"}:
+            raise self.unexpected("POST")
+        return {"sid": messages[0]["id"], "status": status}
 
 
 class Twilio(Provider):
@@ -171,14 +223,26 @@ class Twilio(Provider):
                  '<Play>' + escape(audio_url) + '</Play><Gather input="speech" timeout="5" action="' + escape(callback_url, {'"': '&quot;'}) +
                  '"><Say>Would you like to recommit?</Say></Gather></Response>')
         sid = self.config.get("TWILIO_ACCOUNT_SID", "")
-        return self.json("POST", f"https://api.twilio.com/2010-04-01/Accounts/{quote(sid, safe='')}/Calls.json",
+        result = self.json("POST", f"https://api.twilio.com/2010-04-01/Accounts/{quote(sid, safe='')}/Calls.json",
                          auth=(sid, self.config.get("TWILIO_AUTH_TOKEN", "")), data={
                              "To": to, "From": self.config.get("TWILIO_FROM_NUMBER", ""), "Twiml": twiml,
                              "StatusCallback": callback_url, "StatusCallbackEvent": "completed", "Timeout": "25"})
+        if not isinstance(result.get("sid"), str) or not result["sid"] or not isinstance(result.get("status"), str) or not result["status"]:
+            raise self.unexpected("POST")
+        return {"sid": result["sid"], "status": result["status"]}
 
     @staticmethod
     def valid_signature(url, form, signature, secret):
-        value = url + "".join(k + str(form[k]) for k in sorted(form))
+        value = url
+        for key in sorted(form):
+            if hasattr(form, "getall"):
+                values = form.getall(key)
+            elif hasattr(form, "getlist"):
+                values = form.getlist(key)
+            else:
+                item = form[key]
+                values = item if isinstance(item, (list, tuple)) else [item]
+            value += "".join(key + item for item in sorted(set(str(v) for v in values)))
         expected = base64.b64encode(hmac.new(secret.encode(), value.encode(), hashlib.sha1).digest()).decode()
         return bool(secret) and hmac.compare_digest(expected, signature or "")
 
@@ -239,5 +303,5 @@ def provider_status(config=None):
         ("ollama", "Ollama · local AI", ("OLLAMA_MODEL",), "Optional model running on your computer. No paid API key."),
     ]
     return [{"id": id, "name": name, "description": desc, "configured": all(bool(config.get(k)) for k in keys),
-             "enabled": bool(config.get("OLLAMA_MODEL")) if id == "ollama" else external,
+             "enabled": bool(config.get("OLLAMA_MODEL")) if id == "ollama" else external and all(bool(config.get(k)) for k in keys),
              "required_variables": list(keys)} for id, name, keys, desc in specs]

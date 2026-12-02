@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -118,6 +119,37 @@ class ApiSecurity(unittest.TestCase):
     def test_unconfigured_webhooks_reject_without_mutation(self):
         self.assertEqual(self.client.post('/webhooks/whatsapp',content=b'{}').status_code,401)
         self.assertEqual(self.client.post('/webhooks/twilio',content=b'').status_code,401)
+
+    def test_voice_opt_out_removes_clone_and_temporary_call_media(self):
+        r=self.demo();user_id=r['user']['id']
+        with self.app.state.store.connect() as db:
+            db.execute('INSERT INTO voice_profiles VALUES (?, ?, ?, ?)',(user_id,'{}',b'old-voice','reason'))
+            db.execute('INSERT INTO call_media VALUES (?, ?, ?, ?)',('test-media',user_id,9999999999,r['state']['windows'][0]['id']))
+        self.assertEqual(self.post('/api/settings',{'voice_consent':False}).status_code,200)
+        with self.app.state.store.connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM voice_profiles').fetchone()[0],0)
+            self.assertEqual(db.execute('SELECT count(*) FROM call_media').fetchone()[0],0)
+
+    def test_delete_voice_removes_cloned_profile_too(self):
+        r=self.demo();user_id=r['user']['id']
+        with self.app.state.store.connect() as db:
+            db.execute('INSERT INTO voice_profiles VALUES (?, ?, ?, ?)',(user_id,'{}',b'old-voice','reason'))
+        self.assertEqual(self.client.delete('/api/voice',headers={'X-CSRF-Token':self.csrf}).status_code,200)
+        with self.app.state.store.connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM voice_profiles').fetchone()[0],0)
+
+    def test_malformed_content_length_returns_client_error(self):
+        self.assertEqual(self.client.post('/api/auth/demo',headers={'Content-Length':'invalid'}).status_code,400)
+
+    def test_model_response_does_not_hold_database_write_lock(self):
+        self.demo()
+        def model(*args,**kwargs):
+            with self.app.state.store.connect() as db:
+                db.execute('SELECT count(*) FROM users').fetchone()
+            return 'Your next small step is enough.'
+        with patch('backend.app.model_reply',side_effect=model):
+            response=self.post('/api/messages',{'text':'Help me come back'})
+        self.assertEqual(response.status_code,200)
 
 
 if __name__ == "__main__":

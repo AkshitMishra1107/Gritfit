@@ -84,7 +84,7 @@ def schedule(s, now):
     for i in range(15):
         day = (local + timedelta(days=i)).date()
         start = datetime(day.year, day.month, day.day, hour, minute, tzinfo=zone)
-        end = start + timedelta(minutes=c["duration_minutes"])
+        end = start.astimezone(timezone.utc) + timedelta(minutes=c["duration_minutes"])
         key = iso(start)
         if day.weekday() not in c["days"] or end <= now or any(w["opens_at"] == key and w["state"] != "cancelled" for w in s["windows"]):
             continue
