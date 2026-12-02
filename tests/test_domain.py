@@ -101,6 +101,20 @@ class RecoveryRules(unittest.TestCase):
         tick(self.state, self.close + timedelta(days=3))
         self.assertNotEqual(self.window["stake_status"], "CAPTURED")
 
+    def test_voice_replay_is_not_an_outbound_recovery_attempt(self):
+        self.missed()
+        intervention_at = self.close + timedelta(minutes=1)
+        act(self.state, "usage", self.signal(), intervention_at, trusted=True)
+        self.state["voice_available"] = True
+        before = list(self.window["attempts"])
+        act(self.state, "played", {"window_id": self.window["id"]}, intervention_at)
+        self.assertEqual(self.window["attempts"], before)
+
+        tick(self.state, self.close + timedelta(hours=2))
+        tick(self.state, self.close + timedelta(hours=3))
+        tick(self.state, datetime.fromisoformat(self.window["grace_deadline"]) + timedelta(seconds=1))
+        self.assertNotEqual(self.window["stake_status"], "CAPTURED")
+
     def test_verified_recovery_within_grace_releases_points(self):
         self.missed()
         self.state['demo']=True

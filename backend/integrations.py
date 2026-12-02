@@ -41,6 +41,11 @@ CREATE TABLE IF NOT EXISTS call_media (
  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
  expires REAL NOT NULL, window_id TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS provider_delivery_status (
+ message_id TEXT NOT NULL, status TEXT NOT NULL, received_at REAL NOT NULL,
+ user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+ PRIMARY KEY(message_id,status)
+);
 """
 
 
@@ -55,7 +60,7 @@ def enqueue(db, user_id, s):
     # Stable effect IDs are the idempotency boundary across scheduler restarts.
     consented_at = dt(s["external_consented_at"])
     for m in s["messages"]:
-        if m["direction"] == "outbound" and dt(m["created_at"]) >= consented_at:
+        if m["direction"] == "outbound" and m.get("external_eligible") and dt(m["created_at"]) >= consented_at:
             queue(db, user_id, "wa:" + m["id"], "whatsapp", {"message_id": m["id"]})
     for intervention in s["interventions"]:
         if dt(intervention["created_at"]) >= consented_at:
@@ -74,6 +79,35 @@ def enqueue(db, user_id, s):
             queue(db, user_id, "cancel:" + w["id"], "cancel", {"window_id": w["id"]})
         elif w["recovery_state"] == "StakeForfeited":
             queue(db, user_id, "capture:" + w["id"], "capture", {"window_id": w["id"]})
+
+
+def record_whatsapp_delivery(db, store, message_id, now):
+    statuses = db.execute("SELECT status FROM provider_delivery_status WHERE message_id=?", (message_id,)).fetchall()
+    if not any(row["status"] in {"delivered", "read"} for row in statuses):
+        return
+    jobs = db.execute("SELECT * FROM outbox WHERE kind='whatsapp' AND status IN ('done','processing','uncertain')").fetchall()
+    for job in jobs:
+        result = json.loads(job["result"] or "{}")
+        if result.get("sid") != message_id:
+            continue
+        row = db.execute("SELECT * FROM users WHERE id=?", (job["user_id"],)).fetchone()
+        if not row:
+            return
+        db.execute("UPDATE provider_delivery_status SET user_id=? WHERE message_id=? AND user_id IS NULL", (row["id"], message_id))
+        state = json.loads(row["state"])
+        source = next((m for m in state["messages"] if m["id"] == json.loads(job["payload"]).get("message_id") and m.get("external_eligible")), None)
+        if not source or not source.get("window_id") or not state.get("external_opt_in"):
+            return
+        w = next((w for w in state["windows"] if w["id"] == source["window_id"]), None)
+        if (not w or not state.get("commitment") or state["commitment"]["status"] != "active" or w["state"] != "missed"
+                or w["stake_status"] != "AUTHORIZED" or now > dt(w["grace_deadline"])):
+            return
+        if any(a.get("provider_id") == message_id for a in w["attempts"]):
+            return
+        w["attempts"].append({"channel": "whatsapp", "provider_id": message_id, "at": iso(now)})
+        event(state, "whatsapp.delivered", "A signed WhatsApp delivery receipt was received.", now)
+        store.save(db, row["id"], state)
+        return
 
 
 class ExternalRuntime:
@@ -163,15 +197,10 @@ class ExternalRuntime:
                            (result.get("order_id"), result.get("status", "CREATED" if job["kind"] == "hold" else "UNKNOWN"), result.get("redirect_url") or result.get("challenge_url"), p["window_id"], user["id"]))
             if outcome == "uncertain" and job["kind"] in {"hold", "cancel", "capture"}:
                 db.execute("UPDATE external_stakes SET status='UNKNOWN' WHERE window_id=? AND user_id=?", (p["window_id"], user["id"]))
-            if outcome == "done" and job["kind"] in {"whatsapp", "call"}:
-                w = next((w for w in latest_state["windows"] if w["id"] == p.get("window_id")), None)
-                if not w:
-                    w = next((w for w in reversed(latest_state["windows"]) if w["state"] == "missed" and dt(w["grace_deadline"]) > current), None)
-                if w:
-                    # Sending is an attempt, not proof of delivery or response.
-                    w["attempts"].append({"channel": job["kind"], "at": iso(current)})
             event(latest_state, "provider." + outcome, job["kind"] + ": " + (safe.get("detail") or "Provider request processed; see connection receipts."), current)
             self.store.save(db, user["id"], latest_state)
+            if outcome == "done" and job["kind"] == "whatsapp" and result.get("sid"):
+                record_whatsapp_delivery(db, self.store, result["sid"], current)
 
 
 def register_integrations(app, store, identity, load, body):
@@ -320,6 +349,19 @@ def register_integrations(app, store, identity, load, body):
                                 event(s, "whatsapp.received", "Signed WhatsApp message saved as unverified self-report.", now)
                                 message(s, "Your message is saved. A text alone does not verify a workout. Use the session timer or a connected Health Connect session to complete it.", now)
                             store.save(db, row["id"], s)
+                    for status in change.get("value", {}).get("statuses", []):
+                        message_id = str(status.get("id", ""))
+                        delivery_status = str(status.get("status", "")).lower()
+                        received = str(status.get("timestamp", ""))
+                        if not message_id or delivery_status not in {"sent", "delivered", "read", "failed"}:
+                            continue
+                        receipt = f"{message_id}:{delivery_status}:{received}"
+                        inserted = db.execute("INSERT OR IGNORE INTO webhook_receipts VALUES ('whatsapp', ?, ?)", (receipt, time.time()))
+                        if inserted.rowcount:
+                            db.execute("INSERT OR IGNORE INTO provider_delivery_status VALUES (?, ?, ?, NULL)", (message_id, delivery_status, time.time()))
+                            db.execute("DELETE FROM provider_delivery_status WHERE user_id IS NULL AND received_at<?", (time.time()-86400,))
+                        if delivery_status in {"delivered", "read"}:
+                            record_whatsapp_delivery(db, store, message_id, datetime.now(timezone.utc))
         return {"ok": True}
 
     @app.post("/webhooks/twilio")
@@ -348,10 +390,16 @@ def register_integrations(app, store, identity, load, body):
                     if not s.get("external_opt_in"):
                         continue
                     w = get_window(s, json.loads(job["payload"]))
+                    if (form.get("CallStatus", "").lower() == "completed" and sid
+                            and s["commitment"]["status"] == "active" and w["state"] == "missed"
+                            and w["stake_status"] == "AUTHORIZED" and now <= dt(w["grace_deadline"])
+                            and not any(a.get("provider_id") == sid for a in w["attempts"])):
+                        w["attempts"].append({"channel": "call", "provider_id": sid, "at": iso(now)})
+                        event(s, "call.delivered", "A signed Twilio call-completed receipt was received.", now)
                     speech = form.get("SpeechResult", "").strip().lower()
                     if re.fullmatch(r"(yes|yes please|i will|i am coming back|i'll come back|हाँ|हां)[.! ]*", speech) and w["state"] == "missed" and w["recovery_state"] != "Recommitted":
                         act(s, "recommit", {"window_id": w["id"]}, now)
-                    event(s, "call.completed", "Signed voice callback received. A spoken promise does not release a stake.", now)
+                    event(s, "call.callback", "Signed voice callback received. A spoken promise does not release a stake.", now)
                     store.save(db, row["id"], s)
         return Response('<Response><Say>Thank you. Your next step is waiting in Gritfit.</Say></Response>', media_type="application/xml")
 

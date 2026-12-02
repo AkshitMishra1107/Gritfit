@@ -32,9 +32,10 @@ def event(s, kind, detail, now):
     return e
 
 
-def message(s, text, now, direction="outbound"):
+def message(s, text, now, direction="outbound", window_id=None, external_eligible=False):
     s["messages"].append({"id": uid(), "body": text, "direction": direction,
-                          "channel": "in_app", "created_at": iso(now)})
+                          "channel": "in_app", "created_at": iso(now),
+                          "window_id": window_id, "external_eligible": external_eligible})
 
 
 def decision(s, trigger, rule, action, now):
@@ -111,7 +112,9 @@ def drift(s, w, now):
     if misses < 2 and not complete:
         if w["recovery_state"] not in ("SoftNudge", "Recommitted"):
             w["recovery_state"] = "SoftNudge"
-            message(s, "A missed session is just a missed session. Want to make a little room to move? You have 24 hours to come back to this one.", now)
+            local_hour = now.astimezone(ZoneInfo(c["timezone"])).hour
+            message(s, "A missed session is just a missed session. Want to make a little room to move? You have 24 hours to come back to this one.", now,
+                    window_id=w["id"], external_eligible=8 <= local_hour < 21)
             w["attempts"].append({"channel": "in_app", "at": iso(now)})
             decision(s, "window.missed", "One miss; no complete trusted distraction evidence.", "soft_nudge", now)
         return
@@ -124,7 +127,8 @@ def drift(s, w, now):
     if not c["voice_consent"] or not 8 <= local_hour < 21 or recent_day or recent_week >= 2:
         if not w.get("defer_logged"):
             decision(s, "drift.detected", "Voice deferred: consent, quiet hours, or rate limit. Points remain held.", "text_fallback", now)
-            message(s, "Looks like finding time has been harder lately. Your reason is still here whenever you're ready. A short recovery session is enough to restart.", now)
+            message(s, "Looks like finding time has been harder lately. Your reason is still here whenever you're ready. A short recovery session is enough to restart.", now,
+                    window_id=w["id"])
             w["defer_logged"] = True
         return
     s["interventions"].append({"id": uid(), "window_id": w["id"], "reason": c["reason"],
@@ -163,7 +167,9 @@ def tick(s, now):
             drift(s, w, now)
             # Actual in-app attempts are separated by at least one hour.
             if w["attempts"] and len(w["attempts"]) < 3 and now >= dt(w["attempts"][-1]["at"]) + timedelta(hours=1):
-                message(s, "There's still time for a recovery session. Your points stay held until completion or a fully guarded settlement.", now)
+                local_hour = now.astimezone(ZoneInfo(c["timezone"])).hour
+                message(s, "There's still time for a recovery session. Your points stay held until completion or a fully guarded settlement.", now,
+                        window_id=w["id"], external_eligible=8 <= local_hour < 21)
                 w["attempts"].append({"channel": "in_app", "at": iso(now)})
         if w["state"] == "missed" and now > dt(w["grace_deadline"]) and w["recovery_state"] != "Recommitted":
             channels = {a["channel"] for a in w["attempts"]}
@@ -245,7 +251,6 @@ def act(s, action, p, now, trusted=False):
             raise DomainError("There is no reminder for this session.")
         if not intervention["played_at"]:
             intervention["played_at"] = iso(now)
-            w["attempts"].append({"channel": "voice_replay", "at": iso(now)})
             event(s, "reminder.played", "Original voice reminder replay acknowledged in browser (low assurance).", now)
     else:
         raise DomainError("Unknown action.")

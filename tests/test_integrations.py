@@ -4,6 +4,7 @@ import json
 import os
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 from fastapi.testclient import TestClient
@@ -48,6 +49,86 @@ class ExternalConnections(unittest.TestCase):
             self.client.post('/api/lab',json={'step':step},headers=headers)
         with self.app.state.store.connect() as db:
             self.assertEqual(db.execute('SELECT count(*) FROM outbox').fetchone()[0],0)
+
+    def test_only_explicitly_eligible_recovery_messages_are_sent_to_whatsapp(self):
+        consented='2026-12-07T12:35:00+00:00'
+        state=seed_demo()
+        state.update(demo=False,external_opt_in=True,external_phone='+911111111111',external_consented_at=consented)
+        state['messages']=[
+            {'id':'welcome','direction':'outbound','created_at':consented},
+            {'id':'recovery','direction':'outbound','created_at':consented,'external_eligible':True,
+             'window_id':state['windows'][0]['id']},
+        ]
+        with patch.dict(os.environ,{'GRITFIT_ENABLE_EXTERNAL':'true'}),self.app.state.store.connect() as db:
+            db.execute('INSERT INTO users VALUES (?, NULL, NULL, ?, 0, 0)',('delivery-test',json.dumps(state)))
+            from backend.integrations import enqueue
+            enqueue(db,'delivery-test',state)
+            jobs=db.execute("SELECT id,payload FROM outbox WHERE kind='whatsapp' ORDER BY id").fetchall()
+        self.assertEqual(len(jobs),1)
+        self.assertEqual(jobs[0]['id'],'wa:recovery')
+
+    def test_signed_whatsapp_delivery_receipt_records_one_outbound_attempt(self):
+        now=datetime.now(timezone.utc)
+        state=seed_demo();state['demo']=False;state['external_opt_in']=True
+        state['external_consented_at']=(now-timedelta(minutes=2)).isoformat()
+        window=state['windows'][0];window['state']='missed';window['recovery_state']='SoftNudge'
+        state['messages']=[{'id':'recovery','direction':'outbound','external_eligible':True,
+                            'window_id':window['id'],'created_at':now.isoformat()}]
+        user_id='whatsapp-delivery-test';message_id='wamid.test-delivered'
+        with self.app.state.store.connect() as db:
+            db.execute('INSERT INTO users VALUES (?, NULL, NULL, ?, ?, 0)',(user_id,json.dumps(state),0))
+            db.execute('INSERT INTO outbox VALUES (?, ?, ?, ?, ?, ?, ?)',
+                       ('wa:recovery',user_id,'whatsapp',json.dumps({'message_id':'recovery'}),'done',json.dumps({'sid':message_id,'status':'accepted'}),0))
+        payload={'entry':[{'changes':[{'value':{'statuses':[{'id':message_id,'status':'delivered','timestamp':str(int(now.timestamp()))}]}}]}]}
+        raw=json.dumps(payload).encode();signature='sha256='+hmac.new(b'test-secret',raw,hashlib.sha256).hexdigest()
+        with patch.dict(os.environ,{'WHATSAPP_APP_SECRET':'test-secret'}):
+            first=self.client.post('/webhooks/whatsapp',content=raw,headers={'X-Hub-Signature-256':signature})
+            second=self.client.post('/webhooks/whatsapp',content=raw,headers={'X-Hub-Signature-256':signature})
+        self.assertEqual(first.status_code,200,first.text);self.assertEqual(second.status_code,200)
+        with self.app.state.store.connect() as db:
+            saved=json.loads(db.execute('SELECT state FROM users WHERE id=?',(user_id,)).fetchone()['state'])
+        attempts=next(w for w in saved['windows'] if w['id']==window['id'])['attempts']
+        self.assertEqual(len(attempts),1)
+        self.assertEqual(attempts[0]['channel'],'whatsapp')
+
+    def test_whatsapp_provider_acceptance_without_delivery_is_not_an_attempt(self):
+        state=seed_demo();state['demo']=False;state['external_opt_in']=True;state['external_phone']='+911111111111';state['external_consented_at']=state['clock']
+        window=state['windows'][0];window['state']='missed';window['recovery_state']='SoftNudge'
+        state['messages']=[{'id':'recovery','direction':'outbound','external_eligible':True,
+                            'window_id':window['id'],'created_at':state['clock']}]
+        class AcceptedOnly:
+            def send_template(self,*args,**kwargs):return {'sid':'wamid.not-delivered','status':'accepted'}
+        with self.app.state.store.connect() as db:
+            db.execute('INSERT INTO users VALUES (?, NULL, NULL, ?, ?, 0)',('accepted-test',json.dumps(state),0))
+            queue(db,'accepted-test','wa:recovery','whatsapp',{'message_id':'recovery'})
+        with patch.dict(os.environ,{'GRITFIT_ENABLE_EXTERNAL':'true','GRITFIT_TEST_PHONE':'+911111111111'}),patch('backend.integrations.WhatsApp',AcceptedOnly):
+            ExternalRuntime(self.app.state.store).process_one()
+        with self.app.state.store.connect() as db:
+            saved=json.loads(db.execute('SELECT state FROM users WHERE id=?',('accepted-test',)).fetchone()['state'])
+        self.assertEqual(saved['windows'][0]['attempts'],[])
+
+    def test_signed_twilio_completion_records_an_outbound_attempt_once(self):
+        now=datetime.now(timezone.utc)
+        state=seed_demo();state['demo']=False;state['external_opt_in']=True;state['external_consented_at']=state['clock']
+        window=state['windows'][0];window['state']='missed';window['recovery_state']='SoftNudge'
+        user_id='twilio-delivery-test';job_id='call-job';sid='CA123'
+        with self.app.state.store.connect() as db:
+            db.execute('INSERT INTO users VALUES (?, NULL, NULL, ?, ?, 0)',(user_id,json.dumps(state),0))
+            db.execute('INSERT INTO outbox VALUES (?, ?, ?, ?, ?, ?, ?)',
+                       (job_id,user_id,'call',json.dumps({'window_id':window['id']}),'done',json.dumps({'sid':sid,'status':'queued'}),0))
+        form={'CallSid':sid,'CallStatus':'completed'}
+        url='http://testserver/webhooks/twilio?job_id='+job_id
+        signed=url+''.join(key+form[key] for key in sorted(form))
+        signature=__import__('base64').b64encode(hmac.new(b'test-auth',signed.encode(),hashlib.sha1).digest()).decode()
+        with patch.dict(os.environ,{'GRITFIT_PUBLIC_URL':'http://testserver','TWILIO_AUTH_TOKEN':'test-auth'}):
+            first=self.client.post('/webhooks/twilio?job_id='+job_id,data=form,headers={'X-Twilio-Signature':signature})
+            second=self.client.post('/webhooks/twilio?job_id='+job_id,data=form,headers={'X-Twilio-Signature':signature})
+        self.assertEqual(first.status_code,200,first.text);self.assertEqual(second.status_code,200)
+        with self.app.state.store.connect() as db:
+            saved=json.loads(db.execute('SELECT state FROM users WHERE id=?',(user_id,)).fetchone()['state'])
+        attempts=next(w for w in saved['windows'] if w['id']==window['id'])['attempts']
+        self.assertEqual(len(attempts),1)
+        self.assertEqual(attempts[0]['channel'],'call')
 
     def test_queued_hold_is_blocked_if_commitment_paused(self):
         state=seed_demo();state.update(external_consented_at=state['clock'],demo=False,clock=None,external_opt_in=True,external_phone='+911111111111')

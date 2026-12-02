@@ -407,7 +407,7 @@ def create_app(db_path=None):
                     raise DomainError("Simulate a miss and complete usage evidence first, then choose the no-response ending.")
                 # These are explicitly simulated delivery receipts, never real calls.
                 w["attempts"] = [{"channel": "in_app", "at": iso(now)},
-                                   {"channel": "voice_replay", "at": iso(now + timedelta(hours=1))},
+                                   {"channel": "call", "at": iso(now + timedelta(hours=1))},
                                    {"channel": "in_app", "at": iso(now + timedelta(hours=2))}]
                 event(s, "demo.retries", "Three reminder attempts across two channels simulated.", now)
                 now = dt(w["grace_deadline"]) + timedelta(seconds=1)

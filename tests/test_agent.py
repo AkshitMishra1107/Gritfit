@@ -25,6 +25,12 @@ class ToolAuthority(unittest.TestCase):
         self.s['external_phone']='+911111111111'
         self.assertNotIn('external_phone',self.tools.execute('get_state',{}))
 
+    def test_model_message_tool_is_explicitly_in_app_only(self):
+        result=self.tools.execute('save_in_app_message',{'text':'A small step is enough.'})
+        self.assertEqual(result['status'],'saved_in_app')
+        self.assertEqual(result['external_delivery'],'not_requested')
+        self.assertFalse(self.s['messages'][-1]['external_eligible'])
+
     def test_unknown_tool_is_rejected(self):
         with self.assertRaises(DomainError):self.tools.execute('transfer_money',{})
 

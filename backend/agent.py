@@ -3,7 +3,7 @@ import json
 import os
 from zoneinfo import ZoneInfo
 from .domain import DomainError, act, decision, dt, get_window, message
-from .providers import Claude, Ollama, ProviderError, WhatsApp
+from .providers import Claude, Ollama, ProviderError
 
 SYSTEM = """You are Gritfit's supportive fitness recovery coach. Recovery matters more than streaks.
 Use the provided state and tools. A spoken promise or message is never a verified workout.
@@ -19,7 +19,7 @@ class GuardedTools:
 
     def execute(self, name, args):
         result = self._execute(name, args)
-        if self.intentions is not None and name in {"send_whatsapp", "capture_stake", "start_voice_call"}:
+        if self.intentions is not None and name in {"save_in_app_message", "capture_stake", "start_voice_call"}:
             self.intentions.append((name, dict(args)))
         return result
 
@@ -27,15 +27,13 @@ class GuardedTools:
         s, now = self.state, self.now
         if name == "get_state":
             return {k: s[k] for k in ("commitment", "windows", "interventions")}
-        if name == "send_whatsapp":
-            if args.get("template_name") not in WhatsApp.allowed_templates:
-                raise DomainError("Choose an approved message template.")
+        if name == "save_in_app_message":
             text = str(args.get("text", "")).strip()
             if not 1 <= len(text) <= 1000:
                 raise DomainError("Message must be 1–1000 characters.")
             message(s, text, now)
-            decision(s, "agent.tool", "Approved template requested; external outbox still checks configuration and consent.", "send_whatsapp", now)
-            return {"status": "saved_in_app", "external_delivery": "pending_configuration_and_consent"}
+            decision(s, "agent.tool", "Supportive reply saved in the in-app coach; no external delivery was requested.", "save_in_app_message", now)
+            return {"status": "saved_in_app", "external_delivery": "not_requested"}
         w = get_window(s, args)
         if name == "create_stake_hold":
             if w["stake_status"] != "AUTHORIZED":
@@ -72,7 +70,7 @@ def tool_schema():
         "release_stake": ("Release only after this session has completion evidence. A self-report or promise is insufficient.", {"window_id": {"type": "string"}}),
         "capture_stake": ("Settle virtual points only after no response, grace expiry and three attempts on two channels. Amount is the agreed virtual stake.", {"window_id": {"type": "string"}, "amount": {"type": "integer"}}),
         "start_voice_call": ("Request an already justified reminder. Exact saved words, consent, quiet hours and backend provider guards apply.", {"window_id": {"type": "string"}, "cloned_text": {"type": "string"}}),
-        "send_whatsapp": ("Save a supportive in-app message and request the configured external template. External delivery is not guaranteed.", {"template_name": {"type": "string", "enum": sorted(WhatsApp.allowed_templates)}, "text": {"type": "string"}}),
+        "save_in_app_message": ("Save a supportive message in the in-app coach. Does not contact an external service.", {"text": {"type": "string"}}),
         "schedule_window": ("Read a pending session from the person's chosen schedule. Never invent arbitrary session times.", {"window_id": {"type": "string"}}),
     }
     return [{"name": name, "description": description, "input_schema": {"type": "object", "properties": fields, "required": list(fields), "additionalProperties": False}} for name, (description, fields) in definitions.items()]
