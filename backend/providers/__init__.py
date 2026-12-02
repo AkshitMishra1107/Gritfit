@@ -122,6 +122,35 @@ class PineLabs(Provider):
     def correlation():
         return {"Request-ID": str(uuid4()), "Request-Timestamp": datetime.now(timezone.utc).isoformat()}
 
+    @staticmethod
+    def webhook_secret_is_valid(secret):
+        try:
+            return bool(base64.b64decode(secret, validate=True))
+        except (TypeError, ValueError):
+            return False
+
+    @staticmethod
+    def valid_webhook_signature(webhook_id, timestamp, body, signature, secret, *, now=None, tolerance=300):
+        """Verify Pine Labs' versioned HMAC using its Base64-encoded webhook secret."""
+        if not isinstance(webhook_id, str) or not webhook_id or not isinstance(body, bytes):
+            return False
+        try:
+            timestamp_value = int(timestamp)
+            now_value = datetime.now(timezone.utc).timestamp() if now is None else float(now)
+            key = base64.b64decode(secret, validate=True)
+        except (TypeError, ValueError, OverflowError):
+            return False
+        if not key or abs(now_value - timestamp_value) > tolerance:
+            return False
+        if not isinstance(signature, str) or not signature.startswith("v1,"):
+            return False
+        version, supplied = signature.split(",", 1)
+        if version != "v1" or not supplied:
+            return False
+        signed = webhook_id.encode() + b"." + str(timestamp).encode() + b"." + body
+        expected = base64.b64encode(hmac.new(key, signed, hashlib.sha256).digest()).decode()
+        return hmac.compare_digest(expected, supplied)
+
     def headers(self):
         result = self.json("POST", self.base + "/api/auth/v1/token", headers=self.correlation(), json={
             "client_id": self.config.get("PINELABS_CLIENT_ID", ""),
@@ -296,12 +325,18 @@ def provider_status(config=None):
     external = config.get("GRITFIT_ENABLE_EXTERNAL", "").lower() == "true"
     specs = [
         ("gnani", "Gnani Vachana", Gnani.keys, "Voice cloning, speech synthesis and transcription adapter."),
-        ("pinelabs", "Pine Labs · UAT", PineLabs.keys, "Sandbox pre-authorizations, reconciliation, cancellation and capture."),
+        ("pinelabs", "Pine Labs · UAT", PineLabs.keys + ("PINELABS_WEBHOOK_SECRET",), "Sandbox pre-authorizations and signed status reconciliation."),
         ("whatsapp", "WhatsApp Cloud", WhatsApp.keys, "Approved templates, signed inbound webhooks and deduplication."),
         ("twilio", "Twilio Voice", Twilio.keys, "Outbound reminder calls and signed call-result callbacks."),
         ("claude", "Claude agent", Claude.keys, "Bounded tool-use loop; actions remain guarded by the backend."),
         ("ollama", "Ollama · local AI", ("OLLAMA_MODEL",), "Optional model running on your computer. No paid API key."),
     ]
-    return [{"id": id, "name": name, "description": desc, "configured": all(bool(config.get(k)) for k in keys),
-             "enabled": bool(config.get("OLLAMA_MODEL")) if id == "ollama" else external and all(bool(config.get(k)) for k in keys),
-             "required_variables": list(keys)} for id, name, keys, desc in specs]
+    result = []
+    for id, name, keys, desc in specs:
+        configured = all(bool(config.get(k)) for k in keys)
+        if id == "pinelabs" and not PineLabs.webhook_secret_is_valid(config.get("PINELABS_WEBHOOK_SECRET", "")):
+            configured = False
+        result.append({"id": id, "name": name, "description": desc, "configured": configured,
+                       "enabled": bool(config.get("OLLAMA_MODEL")) if id == "ollama" else external and configured,
+                       "required_variables": list(keys)})
+    return result

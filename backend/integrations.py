@@ -110,6 +110,194 @@ def record_whatsapp_delivery(db, store, message_id, now):
         return
 
 
+def _workout_self_report(text):
+    normalized = re.sub(r"[^\w']+", " ", str(text).lower(), flags=re.UNICODE).strip()
+    if not normalized or re.search(r"\b(not|didn't|didnt|haven't|havent|can't|cannot|unable)\b", normalized):
+        return False
+    return bool(re.search(
+        r"^(?:done|completed|finished)(?: my| the| today's| todays)?(?: workout| session| exercise)?$|"
+        r"^(?:workout|session|exercise) (?:done|complete|completed|finished)$|"
+        r"^i (?:have )?(?:just )?(?:completed|finished|did|worked out|trained)\b",
+        normalized,
+    ))
+
+
+def record_whatsapp_inbound(store, message_id, phone, text, now=None):
+    """Persist a signed inbound WhatsApp message as a claim, never as completion proof."""
+    now = now or datetime.now(timezone.utc)
+    text = str(text or "").strip()[:1000]
+    phone = "+" + str(phone or "").lstrip("+")
+    with store.connect() as db:
+        inserted = db.execute(
+            "INSERT OR IGNORE INTO webhook_receipts VALUES ('whatsapp', ?, ?)",
+            (str(message_id), time.time()),
+        )
+        if not inserted.rowcount:
+            return {"accepted": False, "duplicate": True, "claimed": False}
+        if not text:
+            return {"accepted": False, "duplicate": False, "claimed": False}
+        row = db.execute("SELECT * FROM users WHERE demo=0").fetchall()
+        account = None
+        for candidate in row:
+            state = json.loads(candidate["state"])
+            if state.get("external_opt_in") and state.get("external_phone") == phone:
+                account = (candidate, state)
+                break
+        if not account:
+            return {"accepted": False, "duplicate": False, "claimed": False}
+        row, state = account
+        claimed = _workout_self_report(text)
+        message(state, text, now, "inbound")
+        state["messages"][-1]["channel"] = "whatsapp"
+        if claimed:
+            event(state, "checkin.claimed", "Signed WhatsApp self-report received; unverified and awaiting separate activity evidence.", now)
+            reply = "Your check-in is saved as a self-report. It does not verify a workout or release points; use your session timer or connected activity evidence."
+        else:
+            event(state, "whatsapp.received", "Signed WhatsApp message saved.", now)
+            reply = "Your message is saved in Gritfit."
+        message(state, reply, now)
+        store.save(db, row["id"], state)
+        return {"accepted": True, "duplicate": False, "claimed": claimed}
+
+
+_PINE_TERMINAL = frozenset({
+    "CANCELLED", "VOIDED", "FAILED", "EXPIRED", "SETTLEMENT_REJECTED", "FULLY_REFUNDED",
+})
+_PINE_FORWARD_TRANSITIONS = {
+    # Non-terminal states may skip intermediate notifications because the
+    # webhook handler reconciles a current Get Order response.
+    "CREATED": {"ATTEMPTED", "PENDING", "AUTHORIZED", "PROCESSED", "SETTLED",
+                 "PARTIALLY_REFUNDED", "FULLY_REFUNDED", *_PINE_TERMINAL},
+    "ATTEMPTED": {"PENDING", "AUTHORIZED", "PROCESSED", "SETTLED",
+                   "PARTIALLY_REFUNDED", "FULLY_REFUNDED", *_PINE_TERMINAL},
+    "PENDING": {"AUTHORIZED", "PROCESSED", "SETTLED", "PARTIALLY_REFUNDED",
+                "FULLY_REFUNDED", *_PINE_TERMINAL},
+    "AUTHORIZED": {"PROCESSED", "SETTLED", "PARTIALLY_REFUNDED", "FULLY_REFUNDED", *_PINE_TERMINAL},
+    "PROCESSED": {"SETTLED", "PARTIALLY_REFUNDED", "FULLY_REFUNDED"},
+    "SETTLED": {"PARTIALLY_REFUNDED", "FULLY_REFUNDED"},
+    "PARTIALLY_REFUNDED": {"FULLY_REFUNDED"},
+    "FULLY_REFUNDED": set(),
+    "CANCELLED": set(),
+    "VOIDED": set(),
+    "FAILED": set(),
+    "EXPIRED": set(),
+    "SETTLEMENT_REJECTED": set(),
+}
+_PINE_STATUSES = frozenset(_PINE_FORWARD_TRANSITIONS)
+
+
+def _next_pine_status(current, incoming):
+    """Apply only explicit forward transitions; equal-stage states are ordered individually."""
+    if current == incoming:
+        return current
+    if current == "UNKNOWN" or incoming in _PINE_FORWARD_TRANSITIONS.get(current, set()):
+        return incoming
+    return current
+
+
+def _pine_status(value):
+    value = re.sub(r"[^A-Z]+", "_", str(value or "").upper()).strip("_")
+    aliases = {
+        "ORDER_CREATED": "CREATED", "ORDER_PENDING": "PENDING", "PAYMENT_PENDING": "PENDING",
+        "PAYMENT_AUTHORIZED": "AUTHORIZED", "ORDER_AUTHORIZED": "AUTHORIZED",
+        "PAYMENT_CAPTURED": "PROCESSED", "ORDER_CAPTURED": "PROCESSED", "ORDER_PROCESSED": "PROCESSED",
+        "CAPTURED": "PROCESSED",
+        "ORDER_CANCELLED": "CANCELLED", "ORDER_CANCELED": "CANCELLED",
+        "ORDER_SETTLED": "SETTLED", "ORDER_SETTLEMENT_REJECTED": "SETTLEMENT_REJECTED",
+        "PAYMENT_ATTEMPTED": "ATTEMPTED",
+        "PAYMENT_FAILED": "FAILED", "ORDER_FAILED": "FAILED",
+        "ORDER_EXPIRED": "EXPIRED", "PAYMENT_EXPIRED": "EXPIRED",
+        "REFUND_PROCESSED": "FULLY_REFUNDED", "REFUND_FAILED": "PROCESSED",
+    }
+    value = aliases.get(value, value)
+    return value if value in _PINE_STATUSES else None
+
+
+def process_pinelabs_webhook(store, raw, headers, fetch_order=None, now=None):
+    """Verify/deduplicate a Pine Labs notice, then apply canonical UAT Get Order state."""
+    now = datetime.now(timezone.utc) if now is None else now
+    now_epoch = now.timestamp() if isinstance(now, datetime) else float(now)
+    secret = os.environ.get("PINELABS_WEBHOOK_SECRET", "")
+    webhook_id = headers.get("webhook-id", "")
+    timestamp = headers.get("webhook-timestamp", "")
+    signature = headers.get("webhook-signature", "")
+    if len(raw) > 1_000_000:
+        raise HTTPException(413, "Pine Labs webhook body is too large.")
+    if not PineLabs.valid_webhook_signature(webhook_id, timestamp, raw, signature, secret, now=now_epoch):
+        raise HTTPException(401, "Invalid Pine Labs webhook signature.")
+    try:
+        payload = json.loads(raw)
+    except (ValueError, TypeError):
+        raise HTTPException(400, "Invalid Pine Labs webhook JSON.") from None
+    if not isinstance(payload, dict):
+        raise HTTPException(400, "Invalid Pine Labs webhook payload.")
+    data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
+    reference = str(data.get("merchant_order_reference") or payload.get("merchant_order_reference") or "")[:100]
+    notice_order_id = str(data.get("order_id") or payload.get("order_id") or "")[:120]
+    if not reference and not notice_order_id:
+        raise HTTPException(400, "Pine Labs webhook is missing its order reference.")
+
+    with store.connect() as db:
+        if db.execute("SELECT 1 FROM webhook_receipts WHERE provider='pinelabs' AND id=?", (webhook_id,)).fetchone():
+            return {"ok": True, "duplicate": True}
+        stake = db.execute("SELECT * FROM external_stakes WHERE reference=?", (reference,)).fetchone() if reference else None
+        if not stake and notice_order_id:
+            stake = db.execute("SELECT * FROM external_stakes WHERE order_id=?", (notice_order_id,)).fetchone()
+        if not stake:
+            db.execute("INSERT OR IGNORE INTO webhook_receipts VALUES ('pinelabs', ?, ?)", (webhook_id, time.time()))
+            return {"ok": True, "ignored": "unknown_order"}
+        if reference and stake["reference"] != reference:
+            raise HTTPException(409, "Pine Labs order reference does not match the stored order.")
+        if notice_order_id and stake["order_id"] and notice_order_id != stake["order_id"]:
+            raise HTTPException(409, "Pine Labs order ID does not match the stored order.")
+        stake_snapshot = dict(stake)
+
+    if fetch_order is None:
+        provider = PineLabs()
+        fetch_order = lambda ref, order_id: provider.get(order_id) if order_id else provider.by_reference(ref)
+    try:
+        canonical = fetch_order(stake_snapshot["reference"], stake_snapshot["order_id"] or notice_order_id)
+    except ProviderError as exc:
+        raise HTTPException(503, "Pine Labs UAT reconciliation is unavailable.") from exc
+    if not isinstance(canonical, dict):
+        raise HTTPException(503, "Pine Labs returned an invalid reconciliation response.")
+    status = _pine_status(canonical.get("status"))
+    canonical_order_id = str(canonical.get("order_id") or "")[:120]
+    if not status:
+        with store.connect() as db:
+            inserted = db.execute("INSERT OR IGNORE INTO webhook_receipts VALUES ('pinelabs', ?, ?)",
+                                  (webhook_id, time.time()))
+            if not inserted.rowcount:
+                return {"ok": True, "duplicate": True}
+        return {"ok": True, "ignored": "unsupported_status"}
+    expected_order_id = stake_snapshot["order_id"] or notice_order_id
+    if expected_order_id and canonical_order_id and expected_order_id != canonical_order_id:
+        raise HTTPException(409, "Pine Labs reconciliation returned a different order ID.")
+
+    with store.connect() as db:
+        inserted = db.execute("INSERT OR IGNORE INTO webhook_receipts VALUES ('pinelabs', ?, ?)",
+                              (webhook_id, time.time()))
+        if not inserted.rowcount:
+            return {"ok": True, "duplicate": True}
+        stake = db.execute("SELECT * FROM external_stakes WHERE window_id=? AND user_id=?",
+                           (stake_snapshot["window_id"], stake_snapshot["user_id"])).fetchone()
+        user = db.execute("SELECT state FROM users WHERE id=? AND demo=0", (stake_snapshot["user_id"],)).fetchone()
+        if not stake or not user:
+            return {"ok": True, "ignored": "order_or_account_removed"}
+        current = _pine_status(stake["status"]) or "UNKNOWN"
+        effective = _next_pine_status(current, status)
+        changed = effective != current
+        db.execute("UPDATE external_stakes SET order_id=COALESCE(order_id,?), status=? WHERE window_id=? AND user_id=?",
+                   (canonical_order_id or None, effective, stake["window_id"], stake["user_id"]))
+        if changed:
+            state = json.loads(user["state"])
+            event(state, "payment." + effective.lower(),
+                  "Pine Labs UAT order status reconciled to " + effective + ". Workout verification and virtual points were not changed.",
+                  datetime.fromtimestamp(now_epoch, timezone.utc))
+            store.save(db, stake["user_id"], state)
+        return {"ok": True, "duplicate": False, "status": effective, "changed": changed}
+
+
 class ExternalRuntime:
     def __init__(self, store):
         self.store = store
@@ -134,7 +322,17 @@ class ExternalRuntime:
             phone = s.get("external_phone", "")
             if job["kind"] == "whatsapp":
                 # Approved template names, never unrestricted free-form sends.
-                result = WhatsApp().send_template(phone, "soft_nudge", [s["name"], s["commitment"]["goal"]])
+                source = next((item for item in s.get("messages", [])
+                               if item.get("id") == p.get("message_id")
+                               and item.get("direction") == "outbound"
+                               and item.get("external_eligible")), None)
+                if not source:
+                    raise ProviderError("WhatsApp message is no longer eligible for external delivery.")
+                template = source.get("template_name", "soft_nudge")
+                variables = source.get("template_variables")
+                if not isinstance(variables, list):
+                    variables = [s["name"], s["commitment"]["goal"]]
+                result = WhatsApp().send_template(phone, template, variables)
             elif job["kind"] == "call":
                 c = s["commitment"]
                 w = get_window(s, p)
@@ -318,6 +516,10 @@ def register_integrations(app, store, identity, load, body):
             raise HTTPException(401, "Invalid verification token.")
         return PlainTextResponse(request.query_params.get("hub.challenge", ""))
 
+    @app.post("/webhooks/pinelabs")
+    async def inbound_pinelabs(request: Request):
+        return process_pinelabs_webhook(store, await request.body(), request.headers)
+
     @app.post("/webhooks/whatsapp")
     async def inbound_whatsapp(request: Request):
         raw = await request.body()
@@ -327,41 +529,45 @@ def register_integrations(app, store, identity, load, body):
             payload = json.loads(raw)
         except ValueError:
             raise HTTPException(400, "Invalid JSON.")
-        with store.connect() as db:
-            for entry in payload.get("entry", []):
-                for change in entry.get("changes", []):
-                    for m in change.get("value", {}).get("messages", []):
-                        message_id = str(m.get("id", ""))
-                        if not message_id:
-                            continue
-                        inserted = db.execute("INSERT OR IGNORE INTO webhook_receipts VALUES ('whatsapp', ?, ?)", (message_id, time.time()))
-                        if not inserted.rowcount:
-                            continue
-                        phone = "+" + str(m.get("from", "")).lstrip("+")
-                        for row in db.execute("SELECT * FROM users WHERE demo=0").fetchall():
-                            s, now = load(row)
-                            if not s.get("external_opt_in") or s.get("external_phone") != phone:
-                                continue
-                            text = str(m.get("text", {}).get("body", ""))[:1000]
-                            if text:
-                                message(s, text, now, "inbound")
-                                s["messages"][-1]["channel"] = "whatsapp"
-                                event(s, "whatsapp.received", "Signed WhatsApp message saved as unverified self-report.", now)
-                                message(s, "Your message is saved. A text alone does not verify a workout. Use the session timer or a connected Health Connect session to complete it.", now)
-                            store.save(db, row["id"], s)
-                    for status in change.get("value", {}).get("statuses", []):
-                        message_id = str(status.get("id", ""))
-                        delivery_status = str(status.get("status", "")).lower()
-                        received = str(status.get("timestamp", ""))
-                        if not message_id or delivery_status not in {"sent", "delivered", "read", "failed"}:
-                            continue
-                        receipt = f"{message_id}:{delivery_status}:{received}"
-                        inserted = db.execute("INSERT OR IGNORE INTO webhook_receipts VALUES ('whatsapp', ?, ?)", (receipt, time.time()))
-                        if inserted.rowcount:
-                            db.execute("INSERT OR IGNORE INTO provider_delivery_status VALUES (?, ?, ?, NULL)", (message_id, delivery_status, time.time()))
-                            db.execute("DELETE FROM provider_delivery_status WHERE user_id IS NULL AND received_at<?", (time.time()-86400,))
-                        if delivery_status in {"delivered", "read"}:
-                            record_whatsapp_delivery(db, store, message_id, datetime.now(timezone.utc))
+        if not isinstance(payload, dict) or not isinstance(payload.get("entry", []), list):
+            raise HTTPException(400, "Invalid WhatsApp webhook payload.")
+        values = []
+        for entry in payload.get("entry", []):
+            if not isinstance(entry, dict) or not isinstance(entry.get("changes", []), list):
+                raise HTTPException(400, "Invalid WhatsApp webhook entry.")
+            for change in entry.get("changes", []):
+                if not isinstance(change, dict) or not isinstance(change.get("value", {}), dict):
+                    raise HTTPException(400, "Invalid WhatsApp webhook change.")
+                value = change.get("value", {})
+                if (not isinstance(value.get("messages", []), list)
+                        or not isinstance(value.get("statuses", []), list)
+                        or any(not isinstance(item, dict) for item in value.get("messages", []))
+                        or any(not isinstance(item, dict) for item in value.get("statuses", []))):
+                    raise HTTPException(400, "Invalid WhatsApp message or status collection.")
+                values.append(value)
+        for value in values:
+            for m in value.get("messages", []):
+                message_id = str(m.get("id", ""))
+                if not message_id:
+                    continue
+                phone = "+" + str(m.get("from", "")).lstrip("+")
+                text_payload = m.get("text")
+                text = str(text_payload.get("body", ""))[:1000] if isinstance(text_payload, dict) else ""
+                record_whatsapp_inbound(store, message_id, phone, text)
+            with store.connect() as db:
+                for status in value.get("statuses", []):
+                    message_id = str(status.get("id", ""))
+                    delivery_status = str(status.get("status", "")).lower()
+                    received = str(status.get("timestamp", ""))
+                    if not message_id or delivery_status not in {"sent", "delivered", "read", "failed"}:
+                        continue
+                    receipt = f"{message_id}:{delivery_status}:{received}"
+                    inserted = db.execute("INSERT OR IGNORE INTO webhook_receipts VALUES ('whatsapp', ?, ?)", (receipt, time.time()))
+                    if inserted.rowcount:
+                        db.execute("INSERT OR IGNORE INTO provider_delivery_status VALUES (?, ?, ?, NULL)", (message_id, delivery_status, time.time()))
+                        db.execute("DELETE FROM provider_delivery_status WHERE user_id IS NULL AND received_at<?", (time.time()-86400,))
+                    if delivery_status in {"delivered", "read"}:
+                        record_whatsapp_delivery(db, store, message_id, datetime.now(timezone.utc))
         return {"ok": True}
 
     @app.post("/webhooks/twilio")

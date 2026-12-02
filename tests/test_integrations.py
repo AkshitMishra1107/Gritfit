@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import base64
 import json
 import os
 import tempfile
@@ -37,6 +38,55 @@ class ExternalConnections(unittest.TestCase):
         self.assertEqual(second.status_code,200)
         with self.app.state.store.connect() as db:
             self.assertEqual(db.execute('SELECT count(*) FROM webhook_receipts').fetchone()[0],1)
+
+    def test_signed_whatsapp_workout_claim_is_unverified_and_idempotent(self):
+        state=seed_demo();state['demo']=False;state['external_opt_in']=True
+        state['external_phone']='+911111111111';state['external_consented_at']=state['clock']
+        user_id='whatsapp-claim-test'
+        with self.app.state.store.connect() as db:
+            db.execute('INSERT INTO users VALUES (?, NULL, NULL, ?, 0, 0)',(user_id,json.dumps(state)))
+        payload={'entry':[{'changes':[{'value':{'messages':[{'id':'wamid.claimed','from':'911111111111',
+                 'type':'text','text':{'body':'I completed my workout'}}]}}]}]}
+        raw=json.dumps(payload,separators=(',',':')).encode()
+        signature='sha256='+hmac.new(b'test-secret',raw,hashlib.sha256).hexdigest()
+        with patch.dict(os.environ,{'WHATSAPP_APP_SECRET':'test-secret'}):
+            first=self.client.post('/webhooks/whatsapp',content=raw,headers={'X-Hub-Signature-256':signature})
+            second=self.client.post('/webhooks/whatsapp',content=raw,headers={'X-Hub-Signature-256':signature})
+        self.assertEqual(first.status_code,200,first.text);self.assertEqual(second.status_code,200)
+        with self.app.state.store.connect() as db:
+            saved=json.loads(db.execute('SELECT state FROM users WHERE id=?',(user_id,)).fetchone()['state'])
+        claims=[item for item in saved['events'] if item['type']=='checkin.claimed']
+        self.assertEqual(len(claims),1)
+        window=next(w for w in saved['windows'] if w['id']==state['windows'][0]['id'])
+        self.assertEqual(window['stake_status'],'AUTHORIZED');self.assertIsNone(window['verified_at'])
+
+    def test_signed_pinelabs_webhook_reconciles_canonical_order(self):
+        state=seed_demo();state['demo']=False
+        user_id='pinelabs-webhook-test';window=state['windows'][0]
+        with self.app.state.store.connect() as db:
+            db.execute('INSERT INTO users VALUES (?, NULL, NULL, ?, 0, 0)',(user_id,json.dumps(state)))
+            db.execute('INSERT INTO external_stakes VALUES (?, ?, ?, ?, ?, ?, ?)',
+                       (window['id'],user_id,'GF-webhook-order','order-webhook',500,'CREATED',None))
+        payload={'event_type':'ORDER_AUTHORIZED','data':{'order_id':'order-webhook',
+                 'merchant_order_reference':'GF-webhook-order','status':'AUTHORIZED'}}
+        raw=json.dumps(payload,separators=(',',':')).encode()
+        secret=base64.b64encode(b'pine-test-secret').decode()
+        webhook_id='pine-webhook-1';timestamp=str(int(datetime.now(timezone.utc).timestamp()))
+        signed=webhook_id.encode()+b'.'+timestamp.encode()+b'.'+raw
+        signature='v1,'+base64.b64encode(hmac.new(base64.b64decode(secret),signed,hashlib.sha256).digest()).decode()
+        with patch.dict(os.environ,{'PINELABS_WEBHOOK_SECRET':secret}), \
+                patch('backend.integrations.PineLabs.get',return_value={'order_id':'order-webhook','status':'AUTHORIZED'}):
+            response=self.client.post('/webhooks/pinelabs',content=raw,headers={
+                'webhook-id':webhook_id,'webhook-timestamp':timestamp,'webhook-signature':signature})
+        self.assertEqual(response.status_code,200,response.text)
+        with self.app.state.store.connect() as db:
+            status=db.execute('SELECT status FROM external_stakes WHERE window_id=?',(window['id'],)).fetchone()[0]
+            saved=json.loads(db.execute('SELECT state FROM users WHERE id=?',(user_id,)).fetchone()['state'])
+        self.assertEqual(status,'AUTHORIZED')
+        self.assertTrue(any(item['type']=='payment.authorized' for item in saved['events']))
+        saved_window=next(w for w in saved['windows'] if w['id']==window['id'])
+        self.assertEqual(saved_window['stake_status'],'AUTHORIZED')
+        self.assertIsNone(saved_window['verified_at'])
 
     def test_unsigned_webhook_never_reaches_records(self):
         with patch.dict(os.environ,{'WHATSAPP_APP_SECRET':'test-secret'}):

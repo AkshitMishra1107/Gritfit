@@ -72,6 +72,20 @@ class Providers(unittest.TestCase):
         self.assertNotIn("private-value",result)
         self.assertIn("Gnani",result)
 
+    def test_pinelabs_status_requires_signed_webhook_secret(self):
+        base = {"GRITFIT_ENABLE_EXTERNAL": "true", "PINELABS_CLIENT_ID": "client",
+                "PINELABS_CLIENT_SECRET": "secret"}
+        status = next(item for item in provider_status(base) if item["id"] == "pinelabs")
+        self.assertFalse(status["configured"])
+        self.assertIn("PINELABS_WEBHOOK_SECRET", status["required_variables"])
+        base["PINELABS_WEBHOOK_SECRET"] = "c2lnbmluZy1rZXk="
+        status = next(item for item in provider_status(base) if item["id"] == "pinelabs")
+        self.assertTrue(status["configured"])
+        self.assertTrue(status["enabled"])
+        base["PINELABS_WEBHOOK_SECRET"] = "not-base64"
+        status = next(item for item in provider_status(base) if item["id"] == "pinelabs")
+        self.assertFalse(status["configured"])
+
     def test_gnani_synthesis_preserves_exact_reason_and_embedding(self):
         reason = "I want the energy to play with my daughter."
         embedding = {"embedding": "YWJj", "shape": [1, 768], "dtype": "torch.bfloat16"}
