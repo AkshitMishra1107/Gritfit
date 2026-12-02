@@ -1,0 +1,243 @@
+"""Credential-isolated provider adapters. All external effects are opt-in.
+
+HTTP contracts are based on vendor docs; live account/UAT verification is still
+required. Adapters never decide whether an action is allowed by the domain.
+"""
+import base64
+import hashlib
+import hmac
+import os
+from datetime import datetime, timezone
+from urllib.parse import quote
+from xml.sax.saxutils import escape
+
+import httpx
+
+
+class ProviderError(RuntimeError):
+    pass
+
+
+class Provider:
+    keys = ()
+
+    def __init__(self, config=None, client=None):
+        self.config = os.environ if config is None else config
+        self.client = client or httpx.Client(timeout=15, follow_redirects=False, trust_env=False)
+
+    def enabled(self):
+        if self.config.get("GRITFIT_ENABLE_EXTERNAL", "").lower() != "true":
+            raise ProviderError("External services are disabled. Local mode continues to work.")
+        if any(not self.config.get(k) for k in self.keys):
+            raise ProviderError("Provider is not configured. Add its private server environment variables.")
+
+    def request(self, method, url, **kwargs):
+        self.enabled()
+        try:
+            response = self.client.request(method, url, **kwargs)
+            response.raise_for_status()
+            return response
+        except httpx.TimeoutException:
+            raise ProviderError("Provider timeout; outcome may be unknown. Reconcile before retrying.") from None
+        except httpx.HTTPError:
+            raise ProviderError("Provider rejected the request or is unavailable. Check its dashboard; no automatic mutation retry was made.") from None
+
+    def json(self, method, url, **kwargs):
+        try:
+            return self.request(method, url, **kwargs).json()
+        except ValueError:
+            raise ProviderError("Provider returned an unexpected response.") from None
+
+
+class Gnani(Provider):
+    keys = ("GNANI_API_KEY",)
+    base = "https://api.vachana.ai"
+
+    def headers(self):
+        return {"X-API-Key-ID": self.config.get("GNANI_API_KEY", "")}
+
+    def embedding(self, audio, mime):
+        result = self.json("POST", self.base + "/api/v1/tts/voice-clone/embeddings",
+                           headers=self.headers(), files={"audio_file": ("reason.wav", audio, mime)})
+        embedding = result.get("data", {}).get("voice_clone_embedding")
+        if not isinstance(embedding, dict) or not embedding.get("embedding"):
+            raise ProviderError("Gnani did not return a voice embedding.")
+        return embedding
+
+    def synthesize(self, text, speaker_embedding, stored_reason):
+        if text != stored_reason:
+            raise ProviderError("Cloned speech must match the user's saved reason exactly.")
+        payload = {"text": text, "speaker_embedding": speaker_embedding,
+                   "audio_config": {"sample_rate": 44100, "num_channels": 1, "sample_width": 2,
+                                    "encoding": "linear_pcm", "container": "wav"}}
+        if self.config.get("GNANI_TTS_MODEL"):
+            payload["model"] = self.config["GNANI_TTS_MODEL"]
+        result = self.request("POST", self.base + "/api/v1/tts/inference", headers=self.headers(), json=payload)
+        if result.headers.get("content-type", "").startswith("audio/"):
+            return result.content
+        try:
+            value = result.json()
+            if isinstance(value, str):
+                return base64.b64decode(value, validate=True)
+        except (ValueError, TypeError):
+            pass
+        raise ProviderError("Gnani audio response requires account-specific format verification.")
+
+    def transcribe(self, audio, mime, language="en-IN"):
+        result = self.json("POST", self.base + "/stt/v3", headers=self.headers(),
+                           files={"audio_file": ("reply.wav", audio, mime)}, data={"language_code": language})
+        transcript = result.get("transcript")
+        if not isinstance(transcript, str):
+            raise ProviderError("Gnani did not return a transcript.")
+        return transcript
+
+
+class PineLabs(Provider):
+    keys = ("PINELABS_CLIENT_ID", "PINELABS_CLIENT_SECRET")
+    # UAT is deliberate: no code in this version can target real payment rails.
+    base = "https://pluraluat.v2.pinepg.in"
+
+    def headers(self):
+        result = self.json("POST", self.base + "/api/auth/v1/token", json={
+            "client_id": self.config.get("PINELABS_CLIENT_ID", ""),
+            "client_secret": self.config.get("PINELABS_CLIENT_SECRET", ""), "grant_type": "client_credentials"})
+        if not result.get("access_token"):
+            raise ProviderError("Pine Labs did not return an access token.")
+        return {"Authorization": "Bearer " + result["access_token"],
+                "Request-Timestamp": datetime.now(timezone.utc).isoformat()}
+
+    def create(self, reference, amount_paise, customer=None, callback_url=None):
+        if type(amount_paise) is not int or not 1 <= amount_paise <= 100000:
+            raise ProviderError("Sandbox stake must be 1–100000 paise.")
+        if not reference or len(reference) > 50:
+            raise ProviderError("Invalid merchant order reference.")
+        payload = {"merchant_order_reference": reference, "order_amount": {"value": amount_paise, "currency": "INR"},
+                   "pre_auth": True, "allowed_payment_methods": ["CARD"], "notes": "Gritfit UAT commitment"}
+        if customer:
+            payload["purchase_details"] = {"customer": customer}
+        if callback_url:
+            payload["callback_url"] = callback_url
+        return self.json("POST", self.base + "/api/pay/v1/orders", headers=self.headers(), json=payload).get("data", {})
+
+    def get(self, order_id):
+        return self.json("GET", self.base + "/api/pay/v1/orders/" + quote(order_id, safe=""), headers=self.headers()).get("data", {})
+
+    def by_reference(self, reference):
+        return self.json("GET", self.base + "/api/pay/v1/orders/reference/" + quote(reference, safe=""), headers=self.headers()).get("data", {})
+
+    def cancel(self, order_id):
+        return self.json("PUT", self.base + "/api/pay/v1/orders/" + quote(order_id, safe="") + "/cancel", headers=self.headers()).get("data", {})
+
+    def capture(self, order_id, amount_paise, reference):
+        if type(amount_paise) is not int or not 1 <= amount_paise <= 100000:
+            raise ProviderError("Invalid capture amount.")
+        return self.json("PUT", self.base + "/api/pay/v1/orders/" + quote(order_id, safe="") + "/capture", headers=self.headers(),
+                         json={"merchant_capture_reference": reference, "capture_amount": {"value": amount_paise, "currency": "INR"}}).get("data", {})
+
+
+class WhatsApp(Provider):
+    keys = ("WHATSAPP_TOKEN", "WHATSAPP_PHONE_NUMBER_ID", "WHATSAPP_API_VERSION", "GRITFIT_TEST_PHONE")
+    allowed_templates = {"stake_confirmation", "window_reminder", "soft_nudge", "voice_heads_up", "release_confirmation", "weekly_summary"}
+
+    @staticmethod
+    def valid_signature(body, signature, secret):
+        expected = "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+        return bool(secret) and hmac.compare_digest(expected, signature or "")
+
+    def send_template(self, to, template, variables, language="en"):
+        if to != self.config.get("GRITFIT_TEST_PHONE"):
+            raise ProviderError("Only the server-configured pilot recipient can receive test messages.")
+        if template not in self.allowed_templates:
+            raise ProviderError("Only allowed, approved message templates can be used.")
+        self.enabled()
+        version = self.config["WHATSAPP_API_VERSION"]
+        if not version.startswith("v") or not version[1:].replace(".", "").isdigit():
+            raise ProviderError("Configure the supported Meta Graph API version.")
+        body = {"messaging_product": "whatsapp", "to": to, "type": "template", "template": {
+            "name": template, "language": {"code": language}}}
+        if variables:
+            body["template"]["components"] = [{"type": "body", "parameters": [{"type": "text", "text": str(v)} for v in variables]}]
+        return self.json("POST", f"https://graph.facebook.com/{version}/{self.config['WHATSAPP_PHONE_NUMBER_ID']}/messages",
+                         headers={"Authorization": "Bearer " + self.config["WHATSAPP_TOKEN"]}, json=body)
+
+
+class Twilio(Provider):
+    keys = ("TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_FROM_NUMBER", "GRITFIT_TEST_PHONE")
+
+    def call(self, to, audio_url, callback_url):
+        if to != self.config.get("GRITFIT_TEST_PHONE") or not audio_url.startswith("https://") or not callback_url.startswith("https://"):
+            raise ProviderError("Calls require the configured pilot recipient and HTTPS media/callback URLs.")
+        twiml = ('<Response><Say>This is your Gritfit reminder. Here are your own words.</Say>'
+                 '<Play>' + escape(audio_url) + '</Play><Gather input="speech" timeout="5" action="' + escape(callback_url, {'"': '&quot;'}) +
+                 '"><Say>Would you like to recommit?</Say></Gather></Response>')
+        sid = self.config.get("TWILIO_ACCOUNT_SID", "")
+        return self.json("POST", f"https://api.twilio.com/2010-04-01/Accounts/{quote(sid, safe='')}/Calls.json",
+                         auth=(sid, self.config.get("TWILIO_AUTH_TOKEN", "")), data={
+                             "To": to, "From": self.config.get("TWILIO_FROM_NUMBER", ""), "Twiml": twiml,
+                             "StatusCallback": callback_url, "StatusCallbackEvent": "completed", "Timeout": "25"})
+
+    @staticmethod
+    def valid_signature(url, form, signature, secret):
+        value = url + "".join(k + str(form[k]) for k in sorted(form))
+        expected = base64.b64encode(hmac.new(secret.encode(), value.encode(), hashlib.sha1).digest()).decode()
+        return bool(secret) and hmac.compare_digest(expected, signature or "")
+
+
+class Ollama(Provider):
+    def reply(self, messages):
+        model = self.config.get("OLLAMA_MODEL")
+        if not model:
+            raise ProviderError("No local Ollama model is configured.")
+        # Fixed loopback target prevents untrusted API callers selecting an SSRF URL.
+        try:
+            r = self.client.post("http://127.0.0.1:11434/api/chat", json={"model": model, "messages": messages, "stream": False}, timeout=30)
+            r.raise_for_status()
+            text = r.json()["message"]["content"]
+            if not isinstance(text, str) or not text.strip():
+                raise ValueError()
+            return text[:4000]
+        except (httpx.HTTPError, ValueError, KeyError):
+            raise ProviderError("Local model unavailable; use the deterministic coach fallback.") from None
+
+
+class Claude(Provider):
+    keys = ("ANTHROPIC_API_KEY", "ANTHROPIC_MODEL")
+
+    def run(self, system, messages, tools, execute, max_iterations=6):
+        history = list(messages)
+        for _ in range(max_iterations):
+            response = self.json("POST", "https://api.anthropic.com/v1/messages", headers={
+                "x-api-key": self.config.get("ANTHROPIC_API_KEY", ""), "anthropic-version": "2023-06-01"}, json={
+                    "model": self.config.get("ANTHROPIC_MODEL", ""), "max_tokens": 1024,
+                    "system": system, "messages": history, "tools": tools})
+            content = response.get("content", [])
+            calls = [c for c in content if c.get("type") == "tool_use"]
+            if not calls:
+                return "\n".join(c.get("text", "") for c in content if c.get("type") == "text")
+            history.append({"role": "assistant", "content": content})
+            results = []
+            for call in calls:
+                try:
+                    value = execute(call["name"], call.get("input", {}))
+                    result = {"type": "tool_result", "tool_use_id": call["id"], "content": str(value)}
+                except (ProviderError, ValueError) as exc:
+                    result = {"type": "tool_result", "tool_use_id": call["id"], "content": str(exc), "is_error": True}
+                results.append(result)
+            history.append({"role": "user", "content": results})
+        raise ProviderError("Agent tool loop stopped at its iteration limit. Use a soft nudge only.")
+
+
+def provider_status(config=None):
+    config = os.environ if config is None else config
+    external = config.get("GRITFIT_ENABLE_EXTERNAL", "").lower() == "true"
+    specs = [
+        ("gnani", "Gnani Vachana", Gnani.keys, "Voice cloning, speech synthesis and transcription adapter."),
+        ("pinelabs", "Pine Labs · UAT", PineLabs.keys, "Sandbox pre-authorizations, reconciliation, cancellation and capture."),
+        ("whatsapp", "WhatsApp Cloud", WhatsApp.keys, "Approved templates, signed inbound webhooks and deduplication."),
+        ("twilio", "Twilio Voice", Twilio.keys, "Outbound reminder calls and signed call-result callbacks."),
+        ("claude", "Claude agent", Claude.keys, "Bounded tool-use loop; actions remain guarded by the backend."),
+        ("ollama", "Ollama · local AI", ("OLLAMA_MODEL",), "Optional model running on your computer. No paid API key."),
+    ]
+    return [{"id": id, "name": name, "description": desc, "configured": all(bool(config.get(k)) for k in keys),
+             "enabled": bool(config.get("OLLAMA_MODEL")) if id == "ollama" else external,
+             "required_variables": list(keys)} for id, name, keys, desc in specs]

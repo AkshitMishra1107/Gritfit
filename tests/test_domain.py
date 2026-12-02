@@ -103,6 +103,7 @@ class RecoveryRules(unittest.TestCase):
 
     def test_verified_recovery_within_grace_releases_points(self):
         self.missed()
+        self.state['demo']=True
         act(self.state, "verify_demo", {"window_id": self.window["id"]}, self.close + timedelta(hours=1), trusted=True)
         self.assertEqual(self.window["stake_status"], "CANCELLED")
         self.assertTrue(self.window["recovered"])
@@ -133,6 +134,18 @@ class RecoveryRules(unittest.TestCase):
     def test_pause_cancels_outstanding_stakes(self):
         act(self.state, "pause", {}, NOW)
         self.assertTrue(all(w["stake_status"] == "CANCELLED" for w in self.state["windows"]))
+
+    def test_resume_reinstates_future_dates_with_new_stakes(self):
+        old_ids={w['id'] for w in self.state['windows']}
+        act(self.state,'pause',{},NOW)
+        act(self.state,'resume',{},NOW)
+        future=[w for w in self.state['windows'] if w['state']=='scheduled']
+        self.assertGreater(len(future),0)
+        self.assertTrue(all(w['id'] not in old_ids for w in future))
+
+    def test_demo_verification_requires_demo_account(self):
+        with self.assertRaises(DomainError):
+            act(self.state,'verify_demo',{'window_id':self.window['id']},self.close,trusted=True)
 
     def test_stake_cap_and_duplicate_commitment_enforced(self):
         payload = copy.deepcopy(self.state["commitment"])

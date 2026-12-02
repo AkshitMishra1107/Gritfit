@@ -3,6 +3,7 @@ import json
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
+from .integrations import SCHEMA, enqueue
 
 
 class Store:
@@ -34,6 +35,7 @@ class Store:
                     content BLOB NOT NULL, mime TEXT NOT NULL, reason TEXT NOT NULL
                 );
             """)
+            db.executescript(SCHEMA)
 
     @contextmanager
     def connect(self):
@@ -56,3 +58,4 @@ class Store:
                        [(e["id"], user_id, e["type"], e["detail"], e["created_at"]) for e in state["events"]])
         db.executemany("INSERT OR IGNORE INTO agent_runs VALUES (?, ?, ?)",
                        [(r["id"], user_id, json.dumps(r)) for r in state["agent_runs"]])
+        enqueue(db, user_id, state)

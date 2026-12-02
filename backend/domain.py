@@ -86,7 +86,7 @@ def schedule(s, now):
         start = datetime(day.year, day.month, day.day, hour, minute, tzinfo=zone)
         end = start + timedelta(minutes=c["duration_minutes"])
         key = iso(start)
-        if day.weekday() not in c["days"] or end <= now or any(w["opens_at"] == key for w in s["windows"]):
+        if day.weekday() not in c["days"] or end <= now or any(w["opens_at"] == key and w["state"] != "cancelled" for w in s["windows"]):
             continue
         s["windows"].append({"id": uid(), "opens_at": key, "closes_at": iso(end),
                              "grace_deadline": iso(end + timedelta(hours=24)), "state": "scheduled",
@@ -187,7 +187,7 @@ def act(s, action, p, now, trusted=False):
         if c["status"] != "paused":
             raise DomainError("Your commitment is already active.")
         c["status"] = "active"
-        # Cancelled dates remain as history. New dates are generated beyond them.
+        # Cancelled holds remain history. Recreate upcoming dates with new IDs.
         schedule(s, now)
         event(s, "commitment.resumed", "Commitment resumed. Future sessions will be scheduled.", now)
         return
@@ -217,9 +217,7 @@ def act(s, action, p, now, trusted=False):
         verify(s, w, now, "App timer (low-assurance evidence)")
     elif action == "verify_demo":
         if not trusted or not s.get("demo"):
-            # Domain tests may explicitly construct their own trusted fixture.
-            if not trusted:
-                raise DomainError("Verified device evidence cannot be submitted by the browser.")
+            raise DomainError("Simulated verification requires an isolated demo account.")
         verify(s, w, now, "Simulated device evidence (demo only)")
     elif action == "recommit":
         if w["state"] != "missed" or now > dt(w["grace_deadline"]):

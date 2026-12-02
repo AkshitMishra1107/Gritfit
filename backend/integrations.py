@@ -1,0 +1,339 @@
+"""Durable effect outbox and vendor callback boundaries.
+
+External effects are never run in a database transaction. Unknown outcomes
+remain uncertain and require reconciliation rather than a blind retry.
+"""
+import hashlib
+import json
+import os
+import re
+import secrets
+import time
+from datetime import timedelta
+from urllib.parse import parse_qs
+from fastapi import HTTPException, Request
+from fastapi.responses import PlainTextResponse, Response
+from .domain import DomainError, act, dt, event, get_window, iso, message, uid
+from .providers import Gnani, PineLabs, ProviderError, Twilio, WhatsApp
+
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS outbox (
+ id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ kind TEXT NOT NULL, payload TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+ result TEXT, created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS voice_profiles (
+ user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+ embedding TEXT NOT NULL, audio BLOB NOT NULL, reason TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS external_stakes (
+ window_id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ reference TEXT UNIQUE NOT NULL, order_id TEXT, amount_paise INTEGER NOT NULL,
+ status TEXT NOT NULL, checkout_url TEXT
+);
+CREATE TABLE IF NOT EXISTS webhook_receipts (
+ provider TEXT NOT NULL, id TEXT NOT NULL, received_at REAL NOT NULL,
+ PRIMARY KEY(provider,id)
+);
+CREATE TABLE IF NOT EXISTS call_media (
+ id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ expires REAL NOT NULL, window_id TEXT NOT NULL
+);
+"""
+
+
+def queue(db, user_id, key, kind, payload):
+    db.execute("INSERT OR IGNORE INTO outbox VALUES (?, ?, ?, ?, 'pending', NULL, ?)",
+               (key, user_id, kind, json.dumps(payload), time.time()))
+
+
+def enqueue(db, user_id, s):
+    if s.get("demo") or not s.get("external_opt_in") or os.environ.get("GRITFIT_ENABLE_EXTERNAL", "").lower() != "true":
+        return
+    # Stable effect IDs are the idempotency boundary across scheduler restarts.
+    consented_at = dt(s["external_consented_at"])
+    for m in s["messages"]:
+        if m["direction"] == "outbound" and dt(m["created_at"]) >= consented_at:
+            queue(db, user_id, "wa:" + m["id"], "whatsapp", {"message_id": m["id"]})
+    for intervention in s["interventions"]:
+        if dt(intervention["created_at"]) >= consented_at:
+            queue(db, user_id, "call:" + intervention["id"], "call", {"window_id": intervention["window_id"]})
+    for w in s["windows"]:
+        stake = db.execute("SELECT * FROM external_stakes WHERE window_id=? AND user_id=?", (w["id"], user_id)).fetchone()
+        if not stake or stake["status"] != "AUTHORIZED":
+            continue
+        if w["state"] == "completed" or w["state"] == "cancelled":
+            queue(db, user_id, "cancel:" + w["id"], "cancel", {"window_id": w["id"]})
+        elif w["recovery_state"] == "StakeForfeited":
+            queue(db, user_id, "capture:" + w["id"], "capture", {"window_id": w["id"]})
+
+
+class ExternalRuntime:
+    def __init__(self, store):
+        self.store = store
+
+    def process_one(self):
+        if os.environ.get("GRITFIT_ENABLE_EXTERNAL", "").lower() != "true":
+            return
+        with self.store.connect() as db:
+            job = db.execute("SELECT * FROM outbox WHERE status='pending' ORDER BY created_at LIMIT 1").fetchone()
+            if not job:
+                return
+            db.execute("UPDATE outbox SET status='processing' WHERE id=?", (job["id"],))
+            user = db.execute("SELECT * FROM users WHERE id=?", (job["user_id"],)).fetchone()
+            if not user:
+                return
+            s = json.loads(user["state"])
+            p = json.loads(job["payload"])
+        result, outcome = {}, "done"
+        try:
+            if s.get("demo") or not s.get("external_opt_in"):
+                raise ProviderError("External consent is disabled.")
+            phone = s.get("external_phone", "")
+            if job["kind"] == "whatsapp":
+                # Approved template names, never unrestricted free-form sends.
+                result = WhatsApp().send_template(phone, "soft_nudge", [s["name"], s["commitment"]["goal"]])
+            elif job["kind"] == "call":
+                c = s["commitment"]
+                w = get_window(s, p)
+                current = dt(s["clock"]) if s["demo"] else __import__('datetime').datetime.now(__import__('datetime').timezone.utc)
+                local_hour = current.astimezone(__import__('zoneinfo').ZoneInfo(c["timezone"])).hour
+                if not c["voice_consent"] or w["recovery_state"] != "VoiceIntervention" or not 8 <= local_hour < 21 or current > dt(w["grace_deadline"]):
+                    raise ProviderError("Call is no longer allowed by the current recovery state or quiet hours.")
+                with self.store.connect() as db:
+                    profile = db.execute("SELECT * FROM voice_profiles WHERE user_id=?", (user["id"],)).fetchone()
+                    recent = db.execute("SELECT count(*) FROM outbox WHERE user_id=? AND kind='call' AND status IN ('done','uncertain','processing') AND id<>? AND created_at>?", (user["id"], job["id"], time.time()-86400)).fetchone()[0]
+                    if not profile or profile["reason"] != c["reason"] or recent:
+                        raise ProviderError("Prepare the consented voice profile first; one call per day is allowed.")
+                    public = os.environ.get("GRITFIT_PUBLIC_URL", "").rstrip("/")
+                    if not public.startswith("https://"):
+                        raise ProviderError("A public HTTPS URL is required for calls.")
+                    media_id = secrets.token_urlsafe(32)
+                    db.execute("INSERT INTO call_media VALUES (?, ?, ?, ?)", (media_id, user["id"], time.time()+1200, w["id"]))
+                result = Twilio().call(phone, public + "/media/" + media_id, public + "/webhooks/twilio")
+            elif job["kind"] in {"hold", "reconcile", "cancel", "capture"}:
+                with self.store.connect() as db:
+                    stake = db.execute("SELECT * FROM external_stakes WHERE window_id=? AND user_id=?", (p["window_id"], user["id"])).fetchone()
+                if not stake:
+                    raise ProviderError("No sandbox stake exists for this session.")
+                pine = PineLabs()
+                if job["kind"] == "hold":
+                    result = pine.create(stake["reference"], stake["amount_paise"])
+                elif job["kind"] == "reconcile":
+                    result = pine.by_reference(stake["reference"])
+                elif job["kind"] == "cancel":
+                    w = get_window(s, p)
+                    if w["state"] not in {"completed", "cancelled"}:
+                        raise ProviderError("No completed session or cancellation permits release.")
+                    result = pine.cancel(stake["order_id"])
+                else:
+                    w = get_window(s, p)
+                    if w["recovery_state"] != "StakeForfeited" or w["stake_status"] != "CAPTURED" or time.time() <= dt(w["grace_deadline"]).timestamp() or len(w["attempts"]) < 3 or len({a["channel"] for a in w["attempts"]}) < 2:
+                        raise ProviderError("Capture is blocked by recovery safeguards.")
+                    result = pine.capture(stake["order_id"], stake["amount_paise"], "CAP-" + w["id"])
+            else:
+                raise ProviderError("Unknown external operation.")
+        except ProviderError as exc:
+            outcome = "uncertain" if "unknown" in str(exc).lower() else "blocked"
+            result = {"detail": str(exc)}
+        except Exception:
+            outcome, result = "uncertain", {"detail": "Unexpected provider outcome. Reconcile in the provider dashboard before retrying."}
+        with self.store.connect() as db:
+            if not db.execute("SELECT 1 FROM users WHERE id=?", (user["id"],)).fetchone():
+                return
+            # Store only receipt IDs and state, never tokens or full provider payloads.
+            safe = {k: result[k] for k in ("sid", "status", "order_id", "detail") if k in result}
+            db.execute("UPDATE outbox SET status=?,result=? WHERE id=?", (outcome, json.dumps(safe), job["id"]))
+            latest = db.execute("SELECT state FROM users WHERE id=?", (user["id"],)).fetchone()
+            latest_state = json.loads(latest["state"])
+            from datetime import datetime, timezone
+            current = datetime.now(timezone.utc)
+            if outcome == "done" and job["kind"] in {"hold", "reconcile", "cancel", "capture"}:
+                db.execute("UPDATE external_stakes SET order_id=COALESCE(?,order_id),status=?,checkout_url=? WHERE window_id=? AND user_id=?",
+                           (result.get("order_id"), result.get("status", "UNKNOWN"), result.get("challenge_url"), p["window_id"], user["id"]))
+            if outcome == "done" and job["kind"] in {"whatsapp", "call"}:
+                w = next((w for w in latest_state["windows"] if w["id"] == p.get("window_id")), None)
+                if not w:
+                    w = next((w for w in reversed(latest_state["windows"]) if w["state"] == "missed" and dt(w["grace_deadline"]) > current), None)
+                if w:
+                    # Sending is an attempt, not proof of delivery or response.
+                    w["attempts"].append({"channel": job["kind"], "at": iso(current)})
+            event(latest_state, "provider." + outcome, job["kind"] + ": " + (safe.get("detail") or "Provider request processed; see connection receipts."), current)
+            self.store.save(db, user["id"], latest_state)
+
+
+def register_integrations(app, store, identity, load, body):
+    runtime = ExternalRuntime(store)
+    # A process may crash after a provider accepted a request. Do not repeat it.
+    with store.connect() as db:
+        db.execute("UPDATE outbox SET status='uncertain', result=? WHERE status='processing'", (json.dumps({"detail": "Process restarted during effect. Reconcile before retrying."}),))
+
+    @app.get("/api/integrations/jobs")
+    def jobs(request: Request):
+        with store.connect() as db:
+            row = identity(db, request)
+            return {"jobs": [dict(j) for j in db.execute("SELECT id,kind,status,result,created_at FROM outbox WHERE user_id=? ORDER BY created_at DESC LIMIT 50", (row["id"],))],
+                    "stakes": [dict(s) for s in db.execute("SELECT window_id,amount_paise,status,checkout_url FROM external_stakes WHERE user_id=?", (row["id"],))]}
+
+    @app.post("/api/integrations/contact")
+    def contact(p: dict, request: Request):
+        with store.connect() as db:
+            row = identity(db, request, True)
+            s, now = load(row)
+            if s["demo"]:
+                raise HTTPException(403, "External connections belong in personal accounts.")
+            enabled = p.get("consent") is True
+            phone = str(p.get("phone", ""))
+            if enabled and (not re.fullmatch(r"\+[1-9]\d{7,14}", phone) or phone != os.environ.get("GRITFIT_TEST_PHONE")):
+                raise DomainError("Use the server-configured pilot phone number in international format.")
+            if enabled:
+                for other in db.execute("SELECT id,state FROM users WHERE id<>? AND demo=0", (row["id"],)):
+                    other_state = json.loads(other["state"])
+                    if other_state.get("external_opt_in") and other_state.get("external_phone") == phone:
+                        raise DomainError("This pilot number is already connected to another account.")
+            s.update(external_opt_in=enabled, external_phone=phone if enabled else None, external_consented_at=iso(now))
+            if not enabled:
+                db.execute("UPDATE outbox SET status='blocked' WHERE user_id=? AND status='pending'", (row["id"],))
+                db.execute("DELETE FROM voice_profiles WHERE user_id=?", (row["id"],))
+                db.execute("DELETE FROM call_media WHERE user_id=?", (row["id"],))
+            event(s, "integrations.consent", "External pilot sharing enabled." if enabled else "External sharing disabled and cloned profile removed.", now)
+            store.save(db, row["id"], s)
+            return body(row, s, now)
+
+    @app.post("/api/integrations/gnani/prepare")
+    def prepare(p: dict, request: Request):
+        with store.connect() as db:
+            row = identity(db, request, True)
+            s, now = load(row)
+            if s["demo"] or not s.get("external_opt_in") or not s["commitment"] or not s["commitment"]["voice_consent"] or p.get("confirm_send_recording") is not True:
+                raise DomainError("Enable voice and external sharing consent, then confirm sending your own recording to Gnani.")
+            sample = db.execute("SELECT * FROM voice_samples WHERE user_id=?", (row["id"],)).fetchone()
+            if not sample:
+                raise DomainError("Record your own reason first.")
+            user_id, reason = row["id"], s["commitment"]["reason"]
+        try:
+            gnani = Gnani()
+            embedding = gnani.embedding(sample["content"], sample["mime"])
+            audio = gnani.synthesize(reason, embedding, reason)
+        except ProviderError as exc:
+            raise HTTPException(503, str(exc))
+        with store.connect() as db:
+            row = identity(db, request, True)
+            s, now = load(row)
+            if not s.get("external_opt_in") or not s["commitment"]["voice_consent"]:
+                raise DomainError("Consent changed during synthesis. Audio was discarded.")
+            db.execute("INSERT OR REPLACE INTO voice_profiles VALUES (?, ?, ?, ?)", (user_id, json.dumps(embedding), audio, reason))
+            event(s, "voice.profile_created", "Gnani voice profile prepared from consented original recording.", now)
+            store.save(db, user_id, s)
+            return body(row, s, now)
+
+    @app.post("/api/integrations/stakes")
+    def sandbox_stake(p: dict, request: Request):
+        with store.connect() as db:
+            row = identity(db, request, True)
+            s, now = load(row)
+            if s["demo"] or not s.get("external_opt_in") or p.get("sandbox_only") is not True:
+                raise DomainError("Sandbox stakes require a personal account, external consent and sandbox confirmation.")
+            w = get_window(s, p)
+            amount = p.get("amount_paise")
+            if type(amount) is not int or not 1 <= amount <= 100000 or w["stake_status"] != "AUTHORIZED":
+                raise DomainError("Choose an unsettled session and a sandbox amount of 1–100000 paise.")
+            existing = db.execute("SELECT * FROM external_stakes WHERE window_id=? AND user_id=?", (w["id"], row["id"])).fetchone()
+            if existing and existing["amount_paise"] != amount:
+                raise HTTPException(409, "A different sandbox amount is already registered for this session.")
+            if not existing:
+                db.execute("INSERT INTO external_stakes VALUES (?, ?, ?, NULL, ?, 'CREATED', NULL)", (w["id"], row["id"], "GF-" + w["id"], amount))
+                queue(db, row["id"], "hold:" + w["id"], "hold", {"window_id": w["id"]})
+            return {"ok": True, "status": "queued", "sandbox": True}
+
+    @app.post("/api/integrations/stakes/reconcile")
+    def reconcile(p: dict, request: Request):
+        with store.connect() as db:
+            row = identity(db, request, True)
+            s, now = load(row)
+            w = get_window(s, p)
+            if not db.execute("SELECT 1 FROM external_stakes WHERE window_id=? AND user_id=?", (w["id"], row["id"])).fetchone():
+                raise DomainError("No sandbox order exists for this session.")
+            queue(db, row["id"], "reconcile:" + uid(), "reconcile", {"window_id": w["id"]})
+            return {"ok": True}
+
+    @app.get("/webhooks/whatsapp")
+    def verify_whatsapp(request: Request):
+        token = os.environ.get("WHATSAPP_VERIFY_TOKEN", "")
+        if not token or not secrets.compare_digest(request.query_params.get("hub.verify_token", ""), token) or request.query_params.get("hub.mode") != "subscribe":
+            raise HTTPException(401, "Invalid verification token.")
+        return PlainTextResponse(request.query_params.get("hub.challenge", ""))
+
+    @app.post("/webhooks/whatsapp")
+    async def inbound_whatsapp(request: Request):
+        raw = await request.body()
+        if not WhatsApp.valid_signature(raw, request.headers.get("x-hub-signature-256"), os.environ.get("WHATSAPP_APP_SECRET", "")):
+            raise HTTPException(401, "Invalid webhook signature.")
+        try:
+            payload = json.loads(raw)
+        except ValueError:
+            raise HTTPException(400, "Invalid JSON.")
+        with store.connect() as db:
+            for entry in payload.get("entry", []):
+                for change in entry.get("changes", []):
+                    for m in change.get("value", {}).get("messages", []):
+                        message_id = str(m.get("id", ""))
+                        if not message_id:
+                            continue
+                        inserted = db.execute("INSERT OR IGNORE INTO webhook_receipts VALUES ('whatsapp', ?, ?)", (message_id, time.time()))
+                        if not inserted.rowcount:
+                            continue
+                        phone = "+" + str(m.get("from", "")).lstrip("+")
+                        for row in db.execute("SELECT * FROM users WHERE demo=0").fetchall():
+                            s, now = load(row)
+                            if not s.get("external_opt_in") or s.get("external_phone") != phone:
+                                continue
+                            text = str(m.get("text", {}).get("body", ""))[:1000]
+                            if text:
+                                message(s, text, now, "inbound")
+                                s["messages"][-1]["channel"] = "whatsapp"
+                                event(s, "whatsapp.received", "Signed WhatsApp message saved as unverified self-report.", now)
+                                message(s, "Your message is saved. A text alone does not verify a workout. Use the session timer or a connected Health Connect session to complete it.", now)
+                            store.save(db, row["id"], s)
+        return {"ok": True}
+
+    @app.post("/webhooks/twilio")
+    async def inbound_twilio(request: Request):
+        raw = await request.body()
+        form = {k: v[-1] for k, v in parse_qs(raw.decode(errors="replace")).items()}
+        public = os.environ.get("GRITFIT_PUBLIC_URL", "").rstrip("/")
+        if not public or not Twilio.valid_signature(public + "/webhooks/twilio", form, request.headers.get("x-twilio-signature"), os.environ.get("TWILIO_AUTH_TOKEN", "")):
+            raise HTTPException(401, "Invalid callback signature.")
+        sid = form.get("CallSid", "")
+        receipt = hashlib.sha256(raw).hexdigest()
+        with store.connect() as db:
+            inserted = db.execute("INSERT OR IGNORE INTO webhook_receipts VALUES ('twilio', ?, ?)", (receipt, time.time()))
+            if inserted.rowcount:
+                for job in db.execute("SELECT * FROM outbox WHERE kind='call' AND status='done'").fetchall():
+                    if json.loads(job["result"] or "{}").get("sid") != sid:
+                        continue
+                    row = db.execute("SELECT * FROM users WHERE id=?", (job["user_id"],)).fetchone()
+                    if not row:
+                        continue
+                    s, now = load(row)
+                    if not s.get("external_opt_in"):
+                        continue
+                    w = get_window(s, json.loads(job["payload"]))
+                    speech = form.get("SpeechResult", "").strip().lower()
+                    if re.fullmatch(r"(yes|yes please|i will|i am coming back|i'll come back|हाँ|हां)[.! ]*", speech) and w["state"] == "missed":
+                        act(s, "recommit", {"window_id": w["id"]}, now)
+                    event(s, "call.completed", "Signed voice callback received. A spoken promise does not release a stake.", now)
+                    store.save(db, row["id"], s)
+        return Response('<Response><Say>Thank you. Your next step is waiting in Gritfit.</Say></Response>', media_type="application/xml")
+
+    @app.get("/media/{media_id}")
+    def call_audio(media_id: str):
+        with store.connect() as db:
+            row = db.execute("SELECT m.*, v.audio, u.state FROM call_media m JOIN voice_profiles v ON m.user_id=v.user_id JOIN users u ON u.id=m.user_id WHERE m.id=? AND m.expires>?", (media_id, time.time())).fetchone()
+            s = json.loads(row["state"]) if row else None
+            if not s or not s.get("external_opt_in") or not s["commitment"]["voice_consent"]:
+                raise HTTPException(404, "Media expired or unavailable.")
+            return Response(row["audio"], media_type="audio/wav", headers={"Cache-Control": "no-store"})
+
+    return runtime

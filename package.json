@@ -1,0 +1,11 @@
+{
+  "name": "gritfit",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "python -m uvicorn backend.app:app --host 127.0.0.1 --port 8000",
+    "check": "node --check web/app.js",
+    "test": "python -m unittest discover -s tests -v"
+  }
+}

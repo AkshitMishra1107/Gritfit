@@ -19,6 +19,9 @@ from pydantic import BaseModel, Field
 
 from .domain import DomainError, act, create_commitment, dt, empty_state, event, iso, message, seed_demo, tick, uid
 from .store import Store
+from .devices import register_devices
+from .providers import provider_status
+from .integrations import register_integrations
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -46,6 +49,7 @@ def token_hash(token):
 def create_app(db_path=None):
     store = Store(db_path or os.environ.get("GRITFIT_DB", ROOT / "data" / "gritfit.sqlite"))
     attempts = defaultdict(deque)
+    external_runtime = None
 
     def scheduler_pass():
         with store.connect() as db:
@@ -57,6 +61,9 @@ def create_app(db_path=None):
                     store.save(db, row["id"], state)
             db.execute("DELETE FROM sessions WHERE expires < ?", (time.time(),))
             db.execute("DELETE FROM users WHERE demo=1 AND created_at < ?", (time.time() - 86400,))
+        if external_runtime:
+            for _ in range(5):
+                external_runtime.process_one()
 
     @asynccontextmanager
     async def lifespan(app):
@@ -82,7 +89,11 @@ def create_app(db_path=None):
             expected = str(request.base_url).rstrip("/")
             if origin and origin != expected:
                 return JSONResponse({"detail": "Cross-origin requests are not allowed."}, status_code=403)
-        if int(request.headers.get("content-length", "0") or "0") > 2_500_000:
+        try:
+            content_length = int(request.headers.get("content-length", "0") or "0")
+        except ValueError:
+            return JSONResponse({"detail": "Invalid Content-Length."}, status_code=400)
+        if content_length > 2_500_000:
             return JSONResponse({"detail": "Upload must be under 2 MB."}, status_code=413)
         response = await call_next(request)
         response.headers.update({
@@ -126,6 +137,15 @@ def create_app(db_path=None):
     def body(row, state, now):
         return {"state": state, "csrf": row["csrf"], "now": iso(now),
                 "user": {"id": row["id"], "name": state["name"], "email": row["email"], "demo": state["demo"]}}
+
+    register_devices(app, store, identity, load, body)
+    external_runtime = register_integrations(app, store, identity, load, body)
+
+    @app.get("/api/integrations")
+    def integrations(request: Request):
+        with store.connect() as db:
+            identity(db, request)
+        return {"providers": provider_status()}
 
     def login_response(db, user_id, request):
         token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)

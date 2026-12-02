@@ -109,6 +109,16 @@ class ApiSecurity(unittest.TestCase):
         self.assertEqual(restarted.get("/api/state").status_code, 200)
         restarted.close()
 
+    def test_integrations_status_is_available_without_secret_values(self):
+        self.demo()
+        response=self.client.get('/api/integrations')
+        self.assertEqual(response.status_code,200)
+        self.assertEqual(len(response.json()['providers']),6)
+
+    def test_unconfigured_webhooks_reject_without_mutation(self):
+        self.assertEqual(self.client.post('/webhooks/whatsapp',content=b'{}').status_code,401)
+        self.assertEqual(self.client.post('/webhooks/twilio',content=b'').status_code,401)
+
 
 if __name__ == "__main__":
     unittest.main()
