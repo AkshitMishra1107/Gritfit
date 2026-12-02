@@ -4,6 +4,7 @@ import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 from .integrations import SCHEMA, enqueue
+from .jobs import schedule_state_jobs
 
 
 class Store:
@@ -30,6 +31,15 @@ class Store:
                     id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                     payload TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS jobs (
+                    id TEXT PRIMARY KEY, job_key TEXT NOT NULL UNIQUE,
+                    user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+                    kind TEXT NOT NULL, payload TEXT NOT NULL,
+                    run_at REAL NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+                    attempts INTEGER NOT NULL DEFAULT 0, lease_until REAL,
+                    last_error TEXT, created_at REAL NOT NULL, updated_at REAL NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS jobs_due ON jobs(status, run_at, lease_until);
                 CREATE TABLE IF NOT EXISTS voice_samples (
                     user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
                     content BLOB NOT NULL, mime TEXT NOT NULL, reason TEXT NOT NULL
@@ -54,8 +64,10 @@ class Store:
 
     def save(self, db, user_id, state):
         db.execute("UPDATE users SET state=? WHERE id=?", (json.dumps(state), user_id))
-        db.executemany("INSERT OR IGNORE INTO events VALUES (?, ?, ?, ?, ?)",
-                       [(e["id"], user_id, e["type"], e["detail"], e["created_at"]) for e in state["events"]])
+        for e in state["events"]:
+            db.execute("INSERT OR IGNORE INTO events VALUES (?, ?, ?, ?, ?)",
+                       (e["id"], user_id, e["type"], e["detail"], e["created_at"]))
         db.executemany("INSERT OR IGNORE INTO agent_runs VALUES (?, ?, ?)",
                        [(r["id"], user_id, json.dumps(r)) for r in state["agent_runs"]])
         enqueue(db, user_id, state)
+        schedule_state_jobs(db, user_id, state)

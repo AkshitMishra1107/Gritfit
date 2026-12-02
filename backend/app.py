@@ -23,6 +23,7 @@ from .devices import register_devices
 from .providers import provider_status
 from .integrations import register_integrations
 from .agent import GuardedTools, model_reply
+from .jobs import process_due_jobs, schedule_cleanup_job, schedule_state_jobs
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -54,14 +55,19 @@ def create_app(db_path=None):
 
     def scheduler_pass():
         with store.connect() as db:
+            now = utcnow()
+            schedule_cleanup_job(db, now)
             for row in db.execute("SELECT id, state FROM users WHERE demo=0").fetchall():
                 state = json.loads(row["state"])
                 before = json.dumps(state)
-                tick(state, utcnow())
+                tick(state, now)
                 if before != json.dumps(state):
                     store.save(db, row["id"], state)
+                else:
+                    schedule_state_jobs(db, row["id"], state)
             db.execute("DELETE FROM sessions WHERE expires < ?", (time.time(),))
             db.execute("DELETE FROM users WHERE demo=1 AND created_at < ?", (time.time() - 86400,))
+        process_due_jobs(store, now=now)
         if external_runtime:
             for _ in range(5):
                 external_runtime.process_one()
@@ -299,6 +305,10 @@ def create_app(db_path=None):
                 if not 1 <= len(name) <= 80:
                     raise DomainError("Your name must be 1–80 characters.")
                 s["name"] = name
+            if "ai_consent" in p:
+                if type(p["ai_consent"]) is not bool:
+                    raise DomainError("AI data-sharing consent must be on or off.")
+                s["ai_consent"] = p["ai_consent"]
             if s["commitment"]:
                 for key in ("voice_consent", "usage_consent"):
                     if key in p:

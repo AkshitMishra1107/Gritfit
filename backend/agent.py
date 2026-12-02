@@ -2,7 +2,7 @@
 import json
 import os
 from zoneinfo import ZoneInfo
-from .domain import DomainError, act, decision, dt, get_window, message
+from .domain import DomainError, act, decision, dt, get_window, message, uid
 from .providers import Claude, Ollama, ProviderError
 
 SYSTEM = """You are Gritfit's supportive fitness recovery coach. Recovery matters more than streaks.
@@ -26,7 +26,17 @@ class GuardedTools:
     def _execute(self, name, args):
         s, now = self.state, self.now
         if name == "get_state":
-            return {k: s[k] for k in ("commitment", "windows", "interventions")}
+            commitment = s.get("commitment") or {}
+            windows = [{key: item.get(key) for key in (
+                "id", "opens_at", "closes_at", "grace_deadline", "state", "recovery_state", "stake_status")}
+                for item in s.get("windows", [])[-8:]]
+            return {
+                "commitment": {key: commitment.get(key) for key in (
+                    "goal", "reason", "time", "timezone", "duration_minutes", "status", "voice_consent")},
+                "windows": windows,
+                "interventions": [{key: item.get(key) for key in ("id", "kind", "status", "created_at")}
+                                  for item in s.get("interventions", [])[-4:]],
+            }
         if name == "save_in_app_message":
             text = str(args.get("text", "")).strip()
             if not 1 <= len(text) <= 1000:
@@ -85,10 +95,125 @@ def model_reply(s, now, text, intentions=None):
             reply = Ollama().reply(history)
             decision(s, "message.received", "Local model wrote supportive text; no model-generated actions were executed.", "ollama_reply", now)
             return reply
-        if s.get("external_opt_in") and os.environ.get("ANTHROPIC_API_KEY") and os.environ.get("ANTHROPIC_MODEL") and os.environ.get("GRITFIT_ENABLE_EXTERNAL", "").lower() == "true":
+        if s.get("external_opt_in") and s.get("ai_consent") is True and os.environ.get("ANTHROPIC_API_KEY") and os.environ.get("ANTHROPIC_MODEL") and os.environ.get("GRITFIT_ENABLE_EXTERNAL", "").lower() == "true":
             reply = Claude().run(SYSTEM, [{"role": "user", "content": "State: " + snapshot + "\nMessage: " + text}], tool_schema(), tools.execute)
             decision(s, "message.received", "Model tool requests passed through backend guards; external effects still require the outbox.", "claude_reply", now)
             return reply[:4000]
     except (ProviderError, DomainError):
         decision(s, "message.received", "Model unavailable or tool loop stopped; only the deterministic text fallback is used.", "safe_text_fallback", now)
     return None
+
+
+def _safe_event_text(event):
+    kind = event.get("type", "")
+    if kind == "window.opened":
+        return "Your session window is open. Start when it fits and use the session timer to record your activity."
+    if kind == "window.missed":
+        return "This session was missed. You still have a 24-hour recovery window; a message alone does not release points."
+    if kind == "checkin.verified":
+        return "Your session is complete and its virtual points are released."
+    if kind == "intervention.offered":
+        return "A supportive reminder is ready in Gritfit. You can take the next step or pause your plan."
+    if kind == "commitment.paused":
+        return "Your plan is paused. Outstanding virtual holds are cancelled. Resume when you are ready."
+    if kind == "commitment.resumed":
+        return "Your plan is active again. Check the dashboard for the next scheduled session."
+    return "Your plan has a new update. Open Gritfit to review your next step."
+
+
+def _event_snapshot(state, event):
+    commitment = state.get("commitment") or {}
+    return {
+        "event": {"type": str(event.get("type", ""))[:80],
+                  "detail": str(event.get("detail", ""))[:280],
+                  "created_at": str(event.get("created_at", ""))[:40]},
+        "commitment": {"goal": str(commitment.get("goal", ""))[:120],
+                       "reason": str(commitment.get("reason", ""))[:400],
+                       "status": str(commitment.get("status", ""))[:24],
+                       "duration_minutes": commitment.get("duration_minutes")},
+        "sessions": [{"state": str(item.get("state", ""))[:24],
+                      "recovery_state": str(item.get("recovery_state", ""))[:32],
+                      "opens_at": str(item.get("opens_at", ""))[:40]}
+                     for item in state.get("windows", [])[-4:]],
+    }
+
+
+def process_agent_event(store, user_id, event_id, now=None):
+    """Run local coaching for one persisted event, with idempotent guarded model actions."""
+    from datetime import datetime, timezone
+
+    now = now or datetime.now(timezone.utc)
+    fallback = "Your plan has a new update. Open Gritfit to review your next step."
+    with store.connect() as db:
+        row = db.execute("SELECT state,demo FROM users WHERE id=?", (user_id,)).fetchone()
+        if not row or row["demo"]:
+            return fallback
+        state = json.loads(row["state"])
+        prior = next((run for run in state.get("agent_runs", []) if run.get("event_id") == event_id), None)
+        if prior:
+            return prior.get("result_summary", fallback)
+        trigger = next((item for item in state.get("events", []) if item.get("id") == event_id), None)
+        if not trigger:
+            return fallback
+
+    safe_text = _safe_event_text(trigger)
+    bounded_input = _event_snapshot(state, trigger)
+    bounded_json = json.dumps(bounded_input, ensure_ascii=False, separators=(",", ":"))
+    # Keep a hard ceiling in case future state fields grow unexpectedly.
+    if len(bounded_json) > 2048:
+        bounded_input["commitment"]["reason"] = bounded_input["commitment"]["reason"][:80]
+        bounded_input["event"]["detail"] = bounded_input["event"]["detail"][:160]
+    intentions = []
+    model_state = json.loads(json.dumps(state))
+    proposed = model_reply(model_state, now, "A scheduled Gritfit event occurred: " + bounded_input["event"]["type"] + ". " + bounded_input["event"]["detail"], intentions)
+    reply = (str(proposed).strip()[:1000] if proposed and str(proposed).strip() else safe_text)
+    tool_results = []
+    engine = "local-rules-v1"
+
+    with store.connect() as db:
+        row = db.execute("SELECT state,demo FROM users WHERE id=?", (user_id,)).fetchone()
+        if not row or row["demo"]:
+            return fallback
+        state = json.loads(row["state"])
+        prior = next((run for run in state.get("agent_runs", []) if run.get("event_id") == event_id), None)
+        if prior:
+            return prior.get("result_summary", fallback)
+        trigger = next((item for item in state.get("events", []) if item.get("id") == event_id), None)
+        if not trigger:
+            return fallback
+        candidate = json.loads(json.dumps(state))
+        guarded = GuardedTools(candidate, now)
+        accepted = True
+        for name, args in (intentions[:6] if proposed else []):
+            try:
+                result = guarded.execute(name, args)
+                tool_results.append({"name": str(name)[:80], "status": str(result.get("status", "ok"))[:80]})
+            except DomainError:
+                accepted = False
+                tool_results.append({"name": str(name)[:80], "status": "rejected_by_backend_guard"})
+        if proposed and intentions and accepted:
+            state = candidate
+        elif proposed and intentions and not accepted:
+            reply = safe_text
+        if proposed:
+            if os.environ.get("OLLAMA_MODEL"):
+                engine = "ollama"
+            elif (state.get("external_opt_in") and state.get("ai_consent") is True
+                  and os.environ.get("ANTHROPIC_API_KEY")
+                  and os.environ.get("ANTHROPIC_MODEL")
+                  and os.environ.get("GRITFIT_ENABLE_EXTERNAL", "").lower() == "true"):
+                engine = "claude"
+            else:
+                engine = "model"
+        elif os.environ.get("OLLAMA_MODEL") or os.environ.get("ANTHROPIC_API_KEY"):
+            engine = "safe-text-fallback"
+
+        state.setdefault("agent_runs", []).append({
+            "id": uid(), "event_id": event_id, "event": trigger.get("type", "event"),
+            "rule": "A persisted domain event was summarized; all proposed actions passed through GuardedTools.",
+            "action": "event_coach_response", "engine": engine,
+            "input_snapshot": bounded_input, "tool_results": tool_results[:6],
+            "result_summary": reply, "created_at": now.isoformat(),
+        })
+        store.save(db, user_id, state)
+        return reply
