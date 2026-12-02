@@ -14,6 +14,7 @@ import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.lifecycle.lifecycleScope
 import androidx.work.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
@@ -54,7 +55,7 @@ class MainActivity: ComponentActivity() {
         button("Sync usage & exercise now") {
             status.text="Syncing only your scheduled windows…"
             lifecycleScope.launch {
-                status.text=try { withContext(Dispatchers.IO) { CompanionSync(this@MainActivity).run(true) } } catch(e: Exception) { e.message ?: "Sync failed. Check pairing and server access." }
+                status.text=try { withContext(Dispatchers.IO) { CompanionSync(this@MainActivity).run(true) } } catch(cancelled: CancellationException) { throw cancelled } catch(e: Exception) { e.message ?: "Sync failed. Check pairing and server access." }
             }
         }
         layout.addView(Switch(this).apply {
@@ -68,7 +69,7 @@ class MainActivity: ComponentActivity() {
             }
         })
         text("Background sync sends usage totals only. Health Connect exercise data is read when you press Sync. App totals cannot distinguish Reels from other Instagram usage, or Shorts from other YouTube usage.", 14f)
-        button("Forget this device locally") { secrets.clear(); WorkManager.getInstance(this).cancelUniqueWork("gritfit_usage"); status.text="Local token deleted. Also revoke this device in the web app." }
+        button("Forget this device locally") { secrets.clear(); getSharedPreferences("gritfit_worker",MODE_PRIVATE).edit().putBoolean("enabled",false).apply(); WorkManager.getInstance(this).cancelUniqueWork("gritfit_usage"); status.text="Local token deleted. Also revoke this device in the web app." }
         button("Read data & permission details") { startActivity(Intent(this,PrivacyActivity::class.java)) }
         setContentView(ScrollView(this).apply { addView(layout) })
     }

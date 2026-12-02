@@ -151,6 +151,14 @@ class ApiSecurity(unittest.TestCase):
             response=self.post('/api/messages',{'text':'Help me come back'})
         self.assertEqual(response.status_code,200)
 
+    def test_recording_challenge_is_private_and_requires_voice_consent(self):
+        self.demo()
+        result=self.post('/api/voice/challenge')
+        self.assertEqual(result.status_code,200)
+        self.assertIn('my code is',result.json()['state']['voice_challenge']['phrase'])
+        self.post('/api/settings',{'voice_consent':False})
+        self.assertEqual(self.post('/api/voice/challenge').status_code,400)
+
 
 if __name__ == "__main__":
     unittest.main()

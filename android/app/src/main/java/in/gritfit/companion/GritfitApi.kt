@@ -8,7 +8,7 @@ class GritfitApi(private val secrets: DeviceSecrets) {
     fun request(path: String, payload: JSONObject? = null): JSONObject {
         val base = URI(secrets.baseUrl())
         require(base.scheme == "https" || (BuildConfig.DEBUG && base.scheme == "http" && base.host in setOf("10.0.2.2", "127.0.0.1", "localhost"))) { "Use HTTPS, or a debug localhost/emulator URL." }
-        require(base.userInfo == null && base.query == null && base.fragment == null) { "Invalid server address." }
+        require(!base.host.isNullOrBlank() && base.userInfo == null && base.query == null && base.fragment == null) { "Invalid server address." }
         val connection = base.resolve(path).toURL().openConnection() as HttpURLConnection
         return try {
             connection.connectTimeout = 10000; connection.readTimeout = 15000

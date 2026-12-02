@@ -180,6 +180,9 @@ async function playReason() {
 async function recordVoice() {
   if(recorder?.state==='recording') {recorder.stop();return;}
   if(!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) throw new Error('Recording needs a supported browser on localhost or HTTPS.');
+  accept(await api('/voice/challenge',{method:'POST'}));
+  const phrase=state().voice_challenge.phrase;
+  if($('#record-status'))$('#record-status').textContent='First say “'+phrase+'”, then read your reason above. Your recording begins after microphone permission.';
   recordingStream=await navigator.mediaDevices.getUserMedia({audio:true});
   const mime=['audio/webm','audio/mp4','audio/ogg'].find(t=>MediaRecorder.isTypeSupported(t));
   recorder=new MediaRecorder(recordingStream,mime?{mimeType:mime}:{}); const chunks=[];
@@ -188,7 +191,7 @@ async function recordVoice() {
     clearTimeout(recordingTimeout);recordingStream.getTracks().forEach(t=>t.stop());
     try {const blob=new Blob(chunks,{type:recorder.mimeType});accept(await api('/voice',{method:'POST',body:blob,headers:{'Content-Type':recorder.mimeType}}));render();notify('Your own voice is saved.');} catch(e){notify(e.message,true);render();}
   };
-  recorder.start(); if($('#record-label'))$('#record-label').textContent='Stop & save recording';if($('#record-status'))$('#record-status').textContent='Recording… Read your reason above. Stops after 30 seconds.';
+  recorder.start(); if($('#record-label'))$('#record-label').textContent='Stop & save recording';if($('#record-status'))$('#record-status').textContent='Recording… First say “'+phrase+'”, then your reason. Stops after 30 seconds.';
   recordingTimeout=setTimeout(()=>{if(recorder.state==='recording')recorder.stop();},30000);
 }
 document.addEventListener('click', async e=>{

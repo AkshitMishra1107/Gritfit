@@ -318,6 +318,16 @@ def create_app(db_path=None):
             event(s, "settings.updated", "Settings and versioned consent updated.", now)
         return mutate(request, update)
 
+    @app.post("/api/voice/challenge")
+    def recording_challenge(request: Request):
+        def issue(s, now, db, row):
+            if not s["commitment"] or not s["commitment"]["voice_consent"]:
+                raise DomainError("Enable voice recording consent first.")
+            words = ("river", "sunrise", "garden", "ocean", "forest", "silver", "window", "summer", "mountain", "morning", "orange", "yellow")
+            s["voice_challenge"] = {"phrase": "my code is " + " ".join(secrets.choice(words) for _ in range(3)),
+                                    "expires_at": iso(utcnow() + timedelta(minutes=5)), "id": uid()}
+        return mutate(request, issue)
+
     @app.post("/api/voice")
     async def upload_voice(request: Request):
         audio = await request.body()
@@ -332,6 +342,8 @@ def create_app(db_path=None):
             db.execute("DELETE FROM call_media WHERE user_id=?", (row["id"],))
             s["voice_available"] = True
             s["voice_revision"] = uid()
+            challenge = s.pop("voice_challenge", None)
+            s["voice_proof"] = challenge if challenge and dt(challenge["expires_at"]) > utcnow() else None
             event(s, "voice.recorded", "Original voice recording saved privately. No clone was created.", now)
         return mutate(request, upload)
 
@@ -353,6 +365,8 @@ def create_app(db_path=None):
             db.execute("DELETE FROM call_media WHERE user_id=?", (row["id"],))
             s["voice_available"] = False
             s["voice_revision"] = uid()
+            s.pop("voice_proof", None)
+            s.pop("voice_challenge", None)
             event(s, "voice.deleted", "Voice recording deleted.", now)
         return mutate(request, remove)
 

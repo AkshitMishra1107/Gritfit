@@ -22,10 +22,12 @@ class DeviceSecrets(context: Context) {
         }
     }
     fun save(baseUrl: String, token: String) {
+        val pairingChanged = baseUrl.trimEnd('/') != this.baseUrl() || token != this.token()
         val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
         preferences.edit().putString("base_url", baseUrl.trimEnd('/'))
             .putString("token", Base64.encodeToString(cipher.doFinal(token.toByteArray()), Base64.NO_WRAP))
-            .putString("iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP)).apply()
+            .putString("iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
+            .also { if (pairingChanged) it.remove("usage_synced").remove("workouts_synced") }.apply()
     }
     fun token(): String {
         val token = preferences.getString("token", null) ?: return ""
@@ -40,5 +42,14 @@ class DeviceSecrets(context: Context) {
     fun observedSince() = preferences.getLong("observed_since", 0)
     fun startObserving() { if (observedSince() == 0L) preferences.edit().putLong("observed_since", System.currentTimeMillis()).apply() }
     fun stopObserving() { preferences.edit().remove("observed_since").apply() }
+    fun usageSynced(id: String) = id in preferences.getStringSet("usage_synced", emptySet()).orEmpty()
+    fun workoutSynced(id: String) = id in preferences.getStringSet("workouts_synced", emptySet()).orEmpty()
+    fun markUsageSynced(id: String) = remember("usage_synced", id)
+    fun markWorkoutSynced(id: String) = remember("workouts_synced", id)
+    private fun remember(key: String, id: String) {
+        val ids = preferences.getStringSet(key, emptySet()).orEmpty().toMutableSet()
+        ids.add(id)
+        preferences.edit().putStringSet(key, ids).apply()
+    }
     fun clear() { preferences.edit().clear().apply() }
 }

@@ -222,13 +222,22 @@ def register_integrations(app, store, identity, load, body):
             sample = db.execute("SELECT * FROM voice_samples WHERE user_id=?", (row["id"],)).fetchone()
             if not sample:
                 raise DomainError("Record your own reason first.")
+            proof = s.get("voice_proof")
+            if not proof:
+                raise DomainError("Re-record your reason using the current ownership phrase before preparing a clone.")
             user_id, reason = row["id"], s["commitment"]["reason"]
             source_hash = hashlib.sha256(sample["content"]).digest()
             revision = s.get("voice_revision")
             consented_at = s.get("external_consented_at")
         try:
+            from .audio import normalize_for_gnani
             gnani = Gnani()
-            embedding = gnani.embedding(sample["content"], sample["mime"])
+            source_audio, source_mime = normalize_for_gnani(sample["content"], sample["mime"])
+            transcript = gnani.transcribe(source_audio, source_mime)
+            normalized = re.sub(r"[^a-z ]", " ", transcript.lower())
+            if proof["phrase"] not in " ".join(normalized.split()):
+                raise DomainError("The ownership phrase could not be confirmed. Re-record your reason and phrase, then try again.")
+            embedding = gnani.embedding(source_audio, source_mime)
             audio = gnani.synthesize(reason, embedding, reason)
         except ProviderError as exc:
             raise HTTPException(503, str(exc))
