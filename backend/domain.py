@@ -24,6 +24,7 @@ def empty_state(name):
     return {"name": name, "commitment": None, "windows": [], "messages": [],
             "events": [], "agent_runs": [], "interventions": [], "usage": [],
             "voice_available": False, "call_recording_consent": False,
+            "ai_consent": False, "voice_language": "en-IN",
             "demo": False, "clock": None}
 
 
@@ -45,7 +46,7 @@ def decision(s, trigger, rule, action, now):
 
 
 def create_commitment(s, p, now):
-    if s["commitment"]:
+    if s["commitment"] and s["commitment"].get("status") != "cancelled":
         raise DomainError("You already have a commitment. Pause or resume it in settings.")
     goal, reason = str(p.get("goal", "")).strip(), str(p.get("reason", "")).strip()
     days = p.get("days", [])
@@ -97,7 +98,7 @@ def schedule(s, now):
         key = iso(start)
         if day.weekday() not in c["days"] or end <= now or any(w["opens_at"] == key and w["state"] != "cancelled" for w in s["windows"]):
             continue
-        s["windows"].append({"id": uid(), "opens_at": key, "closes_at": iso(end),
+        s["windows"].append({"id": uid(), "commitment_id": c["id"], "opens_at": key, "closes_at": iso(end),
                              "grace_deadline": iso(end + timedelta(hours=24)), "state": "scheduled",
                              "recovery_state": "Scheduled", "stake": c["stake"], "stake_status": "AUTHORIZED",
                              "started_at": None, "verified_at": None, "verification": None,
@@ -192,11 +193,22 @@ def act(s, action, p, now, trusted=False):
     if not c:
         raise DomainError("Create a commitment first.")
     if action == "pause":
+        if c.get("status") != "active":
+            raise DomainError("Only an active commitment can be paused.")
         c["status"] = "paused"
         for w in s["windows"]:
             if w["stake_status"] == "AUTHORIZED":
                 w["stake_status"], w["state"] = "CANCELLED", "cancelled"
         event(s, "commitment.paused", "Commitment paused; outstanding virtual holds cancelled.", now)
+        return
+    if action == "cancel":
+        if c.get("status") == "cancelled":
+            raise DomainError("This commitment is already cancelled.")
+        c["status"] = "cancelled"
+        for w in s["windows"]:
+            if w["stake_status"] == "AUTHORIZED":
+                w["stake_status"], w["state"] = "CANCELLED", "cancelled"
+        event(s, "commitment.cancelled", "Commitment cancelled; outstanding virtual holds cancelled.", now)
         return
     if action == "resume":
         if c["status"] != "paused":

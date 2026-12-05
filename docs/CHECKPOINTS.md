@@ -11,7 +11,14 @@ Work is on `build/free-local-app`, with changes proposed in [draft pull request 
 | Voice proof and Android sources | `c843d5d` | Voice-ownership challenge, audio conversion, and Android components/tests. |
 | Android CI setup | `b9bc187`, `a0fbd63` | Provision Android SDK and stop installing the removed legacy SDK `tools` package. |
 | Handoff and delivery safety | `bee7634` | Full run/setup/demo docs; explicit WhatsApp eligibility; signed delivery receipts before attempts count; audio replay cannot count as outbound contact. |
+| Gym evidence and policy controls | `6cd629f` | Configurable distraction threshold and signed gym attendance/QR webhook contract. |
+| Persistent coach jobs | `c7a5e34` | Durable SQLite jobs and guarded event-driven coach orchestration. |
+| Payment and messaging callbacks | `06e684e` | Pine Labs signed UAT webhooks and reconciliation; WhatsApp inbound self-report/template flow. |
+| Callback test correction | `5e32b42` | Preserve gym window correlation in the device receipt test. |
+| Consented call recording | `e76e40d` | Signed recording callbacks, bounded recording retrieval, Gnani transcription, retention and retry/fallback handling. |
 
 Each pushed checkpoint is independently recoverable from the branch history. The handoff checkpoint passed the GitHub push and pull-request workflows: 99 Python tests, JavaScript syntax and Python compile checks, Android APK build, and Android unit tests. Both runs produced the `gritfit-android-debug` artifact. The green runs used branch revision `bee7634` with the SDK setup correction from `a0fbd63`; provider accounts were not connected.
 
-The initial Android CI run failed because the runner tried to install the removed SDK `tools` package. The workflow was corrected in `a0fbd63`; later push and PR runs on `bee7634` completed successfully. Open the PR's Checks tab to download the debug APK artifact.
+The emailed Android failures were caused by missing SDK command-line tools at `c843d5d`, followed by the retired SDK `tools` package being requested at `b9bc187`. The first fix added Android SDK setup; `a0fbd63` limited that setup to `platform-tools`. The corrected workflow passed on `a0fbd63`, `bee7634`, and current checkpoint `e76e40d`.
+
+At `e76e40d`, GitHub Actions run `46963710879` passed both `app` and `android`, and the Vercel status reported `Deployment has completed`. Push and pull-request runs `46963695880` and `46963710879` both passed app and Android checks. Download `gritfit-android-debug` from the successful Android workflow for the installable debug APK. Provider accounts were not connected; green CI confirms build/test/deployment steps, not live vendor connectivity.

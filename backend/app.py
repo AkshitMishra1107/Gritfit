@@ -6,6 +6,7 @@ import json
 import os
 import re
 import secrets
+import sqlite3
 import time
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
@@ -17,11 +18,13 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .domain import DomainError, act, create_commitment, dt, empty_state, event, iso, message, seed_demo, tick, uid
+from .domain import DomainError, act, create_commitment, dt, empty_state, event, get_window, iso, message, seed_demo, tick, uid
 from .store import Store
 from .devices import register_devices
 from .providers import provider_status
 from .integrations import forget_call_recordings, register_integrations
+from .integrations import call_recording_retention_days
+from .privacy import is_admin, voice_retention_days
 from .agent import GuardedTools, model_reply
 from .jobs import process_due_jobs, schedule_cleanup_job, schedule_state_jobs
 
@@ -138,13 +141,16 @@ def create_app(db_path=None):
     def load(row):
         state = json.loads(row["state"])
         state.setdefault("call_recording_consent", False)
+        state.setdefault("ai_consent", False)
+        state.setdefault("voice_language", "en-IN")
         now = dt(state["clock"]) if state["demo"] else utcnow()
         tick(state, now)
         return state, now
 
     def body(row, state, now):
         return {"state": state, "csrf": row["csrf"], "now": iso(now),
-                "user": {"id": row["id"], "name": state["name"], "email": row["email"], "demo": state["demo"]}}
+                "user": {"id": row["id"], "name": state["name"], "email": row["email"],
+                         "demo": state["demo"], "admin": not bool(state["demo"]) and is_admin(row["id"])}}
 
     register_devices(app, store, identity, load, body)
     external_runtime = register_integrations(app, store, identity, load, body)
@@ -154,6 +160,117 @@ def create_app(db_path=None):
         with store.connect() as db:
             identity(db, request)
         return {"providers": provider_status()}
+
+    @app.get("/api/privacy")
+    def privacy_settings(request: Request):
+        with store.connect() as db:
+            identity(db, request)
+        return {"voice_retention_days": voice_retention_days(),
+                "call_retention_days": call_recording_retention_days(),
+                "ai_provider": "Claude receives bounded account state and the message being answered only when configured and separately consented.",
+                "recording": "Twilio call recording is off unless separately enabled. Transient audio is sent to Gnani STT only when configured and consent remains active."}
+
+    @app.get("/api/disputes")
+    def list_disputes(request: Request):
+        with store.connect() as db:
+            row = identity(db, request)
+            disputes = db.execute("SELECT id,window_id,reason,status,created_at,resolved_at,resolution,resolved_by "
+                                  "FROM disputes WHERE user_id=? ORDER BY created_at DESC LIMIT 100",
+                                  (row["id"],)).fetchall()
+            return {"disputes": [dict(item) for item in disputes]}
+
+    @app.post("/api/disputes")
+    def create_dispute(p: dict, request: Request):
+        reason = str(p.get("reason", "")).strip()
+        if not 8 <= len(reason) <= 1000:
+            raise DomainError("Explain the issue in 8–1000 characters.")
+        with store.connect() as db:
+            row = identity(db, request, True)
+            state, now = load(row)
+            if state["demo"]:
+                raise HTTPException(403, "Disputes are available for personal accounts.")
+            try:
+                window = get_window(state, p)
+            except DomainError:
+                raise
+            if window["state"] not in {"completed", "missed", "cancelled"}:
+                raise DomainError("Choose a session with a recorded outcome to dispute.")
+            dispute_id = uid()
+            try:
+                db.execute("INSERT INTO disputes(id,user_id,window_id,reason,status,created_at) "
+                           "VALUES(?,?,?,?,'open',?)",
+                           (dispute_id, row["id"], window["id"], reason, iso(now)))
+            except sqlite3.IntegrityError:
+                raise HTTPException(409, "A review request already exists for this session.") from None
+            event(state, "dispute.opened", "A review request was opened for this session. Workout verification and virtual points were not changed.", now)
+            store.save(db, row["id"], state)
+            return JSONResponse({"dispute": {"id": dispute_id, "window_id": window["id"], "reason": reason,
+                                               "status": "open", "created_at": iso(now)}}, status_code=201)
+
+    @app.get("/api/admin/audit")
+    def admin_audit(request: Request, limit: int = 50):
+        with store.connect() as db:
+            admin = identity(db, request)
+            if admin["demo"] or not is_admin(admin["id"]):
+                raise HTTPException(403, "This account is not on the server admin allowlist.")
+            bounded_limit = max(1, min(int(limit), 100))
+            user_rows = db.execute("SELECT id,email,state FROM users WHERE demo=0 ORDER BY created_at DESC LIMIT ?",
+                                   (bounded_limit,)).fetchall()
+            users = []
+            for item in user_rows:
+                state = json.loads(item["state"])
+                commitment = state.get("commitment") or {}
+                users.append({"id": item["id"], "email": item["email"], "name": state.get("name", ""),
+                              "commitment_status": commitment.get("status", "none"),
+                              "session_count": len(state.get("windows", []))})
+            events = [dict(item) for item in db.execute(
+                "SELECT e.id,e.user_id,u.email,e.type,e.detail,e.created_at FROM events e "
+                "JOIN users u ON u.id=e.user_id WHERE u.demo=0 ORDER BY e.created_at DESC LIMIT ?",
+                (bounded_limit,)).fetchall()]
+            runs_raw = db.execute("SELECT a.user_id,u.email,a.payload FROM agent_runs a "
+                                  "JOIN users u ON u.id=a.user_id WHERE u.demo=0 ORDER BY a.rowid DESC LIMIT ?",
+                                  (bounded_limit,)).fetchall()
+            runs = []
+            for item in runs_raw:
+                run = json.loads(item["payload"])
+                # Only operational summaries; never expose prompts, snapshots, speech or result text.
+                runs.append({"id": run.get("id"), "user_id": item["user_id"], "email": item["email"],
+                             "event": run.get("event"), "action": run.get("action"),
+                             "engine": run.get("engine"), "rule": run.get("rule"),
+                             "tool_results": run.get("tool_results", [])[:6],
+                             "created_at": run.get("created_at")})
+            disputes = [dict(item) for item in db.execute(
+                "SELECT d.id,d.user_id,u.email,d.window_id,d.reason,d.status,d.created_at,d.resolved_by "
+                "FROM disputes d JOIN users u ON u.id=d.user_id WHERE u.demo=0 "
+                "ORDER BY d.created_at DESC LIMIT ?", (bounded_limit,)).fetchall()]
+            return {"users": users, "events": events, "agent_runs": runs, "disputes": disputes}
+
+    @app.post("/api/admin/disputes/{dispute_id}/resolve")
+    def resolve_dispute(dispute_id: str, p: dict, request: Request):
+        status = str(p.get("status", ""))
+        resolution = str(p.get("resolution", "")).strip()
+        if status not in {"resolved", "rejected"} or not 1 <= len(resolution) <= 500:
+            raise DomainError("Choose resolved or rejected and add a 1–500 character review note.")
+        with store.connect() as db:
+            admin = identity(db, request, True)
+            if admin["demo"] or not is_admin(admin["id"]):
+                raise HTTPException(403, "This account is not on the server admin allowlist.")
+            dispute = db.execute("SELECT * FROM disputes WHERE id=?", (dispute_id,)).fetchone()
+            if not dispute:
+                raise HTTPException(404, "Dispute not found.")
+            if dispute["status"] != "open":
+                raise HTTPException(409, "This dispute has already been reviewed.")
+            now = utcnow()
+            db.execute("UPDATE disputes SET status=?,resolved_at=?,resolution=?,resolved_by=? "
+                       "WHERE id=? AND status='open'",
+                       (status, iso(now), resolution, admin["id"], dispute_id))
+            target = db.execute("SELECT state FROM users WHERE id=?", (dispute["user_id"],)).fetchone()
+            if target:
+                state = json.loads(target["state"])
+                event(state, "dispute." + status,
+                      "A review request was " + status + ". Virtual points and workout evidence were not changed.", now)
+                store.save(db, dispute["user_id"], state)
+            return {"ok": True, "id": dispute_id, "status": status, "resolved_at": iso(now)}
 
     def login_response(db, user_id, request):
         token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
@@ -240,9 +357,18 @@ def create_app(db_path=None):
 
     @app.post("/api/actions")
     def actions(p: dict, request: Request):
-        if p.get("action") not in {"start", "finish", "checkin", "recommit", "pause", "resume", "usage", "played"}:
+        if p.get("action") not in {"start", "finish", "checkin", "recommit", "pause", "resume", "cancel", "usage", "played"}:
             raise HTTPException(400, "That action is not available from the browser.")
-        return mutate(request, lambda s, n, db, r: act(s, p["action"], p, n))
+        def perform(s, now, db, row):
+            act(s, p["action"], p, now)
+            if p["action"] in {"pause", "cancel"}:
+                db.execute("UPDATE outbox SET status='blocked' WHERE user_id=? "
+                           "AND kind IN ('whatsapp','sms','call','recording_transcribe','capture') "
+                           "AND status IN ('pending','waiting_config')", (row["id"],))
+                db.execute("UPDATE jobs SET status='cancelled',lease_until=NULL,updated_at=? "
+                           "WHERE user_id=? AND kind='call_retry' AND status IN ('pending','leased')",
+                           (time.time(), row["id"]))
+        return mutate(request, perform)
 
     @app.post("/api/messages")
     def messages(p: dict, request: Request):
@@ -310,6 +436,10 @@ def create_app(db_path=None):
                 if type(p["ai_consent"]) is not bool:
                     raise DomainError("AI data-sharing consent must be on or off.")
                 s["ai_consent"] = p["ai_consent"]
+            if "voice_language" in p:
+                if not isinstance(p["voice_language"], str) or p["voice_language"] not in {"en-IN", "hi-IN"}:
+                    raise DomainError("Choose English or Hindi for voice processing.")
+                s["voice_language"] = p["voice_language"]
             if "call_recording_consent" in p:
                 enabled = p["call_recording_consent"]
                 if type(enabled) is not bool:
@@ -321,7 +451,13 @@ def create_app(db_path=None):
                 if not enabled:
                     forget_call_recordings(db, row["id"], now)
             if s["commitment"]:
-                for key in ("voice_consent", "usage_consent"):
+                if "distraction_threshold_percent" in p:
+                    threshold = p["distraction_threshold_percent"]
+                    if type(threshold) is not int or not 10 <= threshold <= 100:
+                        raise DomainError("Distraction threshold must be a whole percentage from 10 to 100.")
+                    s["commitment"]["distraction_threshold_percent"] = threshold
+                    s["commitment"]["distraction_threshold_ratio"] = threshold / 100
+                for key in ("voice_consent", "usage_consent", "gym_checkin_consent"):
                     if key in p:
                         if type(p[key]) is not bool:
                             raise DomainError("Consent must be on or off.")
@@ -334,7 +470,11 @@ def create_app(db_path=None):
                     db.execute("DELETE FROM voice_samples WHERE user_id=?", (row["id"],))
                     db.execute("DELETE FROM voice_profiles WHERE user_id=?", (row["id"],))
                     db.execute("DELETE FROM call_media WHERE user_id=?", (row["id"],))
-                    db.execute("UPDATE outbox SET status='blocked' WHERE user_id=? AND kind='call' AND status='pending'", (row["id"],))
+                    db.execute("UPDATE outbox SET status='blocked' WHERE user_id=? AND kind='call' "
+                               "AND status IN ('pending','waiting_config')", (row["id"],))
+                    db.execute("UPDATE jobs SET status='cancelled',lease_until=NULL,updated_at=? "
+                               "WHERE user_id=? AND kind='call_retry' AND status IN ('pending','leased')",
+                               (time.time(), row["id"]))
                     s["voice_available"] = False
                 if p.get("usage_consent") is False:
                     s["usage"] = []
@@ -360,7 +500,8 @@ def create_app(db_path=None):
         def upload(s, now, db, row):
             if not s["commitment"] or not s["commitment"]["voice_consent"]:
                 raise DomainError("Enable recording consent in your commitment first.")
-            db.execute("INSERT OR REPLACE INTO voice_samples VALUES (?, ?, ?, ?)", (row["id"], audio, mime, s["commitment"]["reason"]))
+            db.execute("INSERT OR REPLACE INTO voice_samples(user_id,content,mime,reason,created_at) VALUES(?,?,?,?,?)",
+                       (row["id"], audio, mime, s["commitment"]["reason"], time.time()))
             db.execute("DELETE FROM voice_profiles WHERE user_id=?", (row["id"],))
             db.execute("DELETE FROM call_media WHERE user_id=?", (row["id"],))
             s["voice_available"] = True
@@ -457,6 +598,8 @@ def create_app(db_path=None):
                                  "devices": [dict(d) for d in db.execute("SELECT id,name,created_at,last_sync,revoked FROM devices WHERE user_id=?", (row["id"],))],
                                  "external_stakes": [dict(d) for d in db.execute("SELECT * FROM external_stakes WHERE user_id=?", (row["id"],))],
                                  "call_recordings": [dict(d) for d in db.execute("SELECT recording_sid,call_sid,window_id,status,transcript,recorded_at,expires FROM call_recordings WHERE user_id=?", (row["id"],))],
+                                 "disputes": [dict(d) for d in db.execute("SELECT id,window_id,reason,status,created_at,resolved_at,resolution,resolved_by FROM disputes WHERE user_id=? ORDER BY created_at", (row["id"],))],
+                                 "scheduled_jobs": [dict(d) for d in db.execute("SELECT id,job_key,kind,payload,run_at,status,attempts,created_at,updated_at FROM jobs WHERE user_id=? ORDER BY created_at", (row["id"],))],
                                  "provider_receipts": [dict(d) for d in db.execute("SELECT id,kind,status,result,created_at FROM outbox WHERE user_id=?", (row["id"],))],
                                  "voice_profile": {"embedding": json.loads(profile["embedding"]), "reason": profile["reason"], "audio_base64": base64.b64encode(profile["audio"]).decode()} if profile else None,
                                  "voice": {"mime": sample["mime"], "reason": sample["reason"], "base64": base64.b64encode(sample["content"]).decode()} if sample else None},

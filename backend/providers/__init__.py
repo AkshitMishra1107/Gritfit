@@ -8,6 +8,8 @@ import hashlib
 import hmac
 import os
 import re
+import time
+import threading
 from datetime import datetime, timezone
 from urllib.parse import quote
 from uuid import uuid4
@@ -116,6 +118,8 @@ class Gnani(Provider):
 
 class PineLabs(Provider):
     keys = ("PINELABS_CLIENT_ID", "PINELABS_CLIENT_SECRET")
+    _tokens = {}
+    _token_lock = threading.Lock()
     # UAT is deliberate: no code in this version can target real payment rails.
     base = "https://pluraluat.v2.pinepg.in"
 
@@ -153,12 +157,30 @@ class PineLabs(Provider):
         return hmac.compare_digest(expected, supplied)
 
     def headers(self):
-        result = self.json("POST", self.base + "/api/auth/v1/token", headers=self.correlation(), json={
-            "client_id": self.config.get("PINELABS_CLIENT_ID", ""),
-            "client_secret": self.config.get("PINELABS_CLIENT_SECRET", ""), "grant_type": "client_credentials"})
-        if not isinstance(result.get("access_token"), str) or not result["access_token"]:
-            raise ProviderError("Pine Labs did not return an access token.")
-        return {"Authorization": "Bearer " + result["access_token"], **self.correlation()}
+        self.enabled()
+        fingerprint = hashlib.sha256((self.config.get("PINELABS_CLIENT_ID", "") + "\0" +
+                                      self.config.get("PINELABS_CLIENT_SECRET", "")).encode()).hexdigest()
+        with self._token_lock:
+            current = time.monotonic()
+            cached = self._tokens.get(fingerprint)
+            if cached and cached[1] > current:
+                token = cached[0]
+            else:
+                result = self.json("POST", self.base + "/api/auth/v1/token", headers=self.correlation(), json={
+                    "client_id": self.config.get("PINELABS_CLIENT_ID", ""),
+                    "client_secret": self.config.get("PINELABS_CLIENT_SECRET", ""), "grant_type": "client_credentials"})
+                token = result.get("access_token")
+                if not isinstance(token, str) or not token:
+                    raise ProviderError("Pine Labs did not return an access token.")
+                try:
+                    lifetime = min(86400, max(0, int(result.get("expires_in", 0))))
+                except (TypeError, ValueError):
+                    lifetime = 0
+                if len(self._tokens) >= 128:
+                    self._tokens.clear()
+                if lifetime > 30:
+                    self._tokens[fingerprint] = (token, current + lifetime - 30)
+        return {"Authorization": "Bearer " + token, **self.correlation()}
 
     @staticmethod
     def order_payload(reference, amount_paise, customer=None, callback_url=None):
@@ -246,20 +268,39 @@ class WhatsApp(Provider):
 class Twilio(Provider):
     keys = ("TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_FROM_NUMBER", "GRITFIT_TEST_PHONE")
 
+    def send_sms(self, to, text, callback_url):
+        if to != self.config.get("GRITFIT_TEST_PHONE") or not callback_url.startswith("https://"):
+            raise ProviderError("SMS requires the configured pilot recipient and an HTTPS callback.")
+        if not isinstance(text, str) or not 1 <= len(text) <= 480:
+            raise ProviderError("SMS must contain 1–480 characters.")
+        sid = self.config.get("TWILIO_ACCOUNT_SID", "")
+        result = self.json("POST", f"https://api.twilio.com/2010-04-01/Accounts/{quote(sid, safe='')}/Messages.json",
+                           auth=(sid, self.config.get("TWILIO_AUTH_TOKEN", "")),
+                           data={"To": to, "From": self.config.get("TWILIO_FROM_NUMBER", ""),
+                                 "Body": text, "StatusCallback": callback_url})
+        if not re.fullmatch(r"SM[a-fA-F0-9]{32}", str(result.get("sid", ""))) or not result.get("status"):
+            raise self.unexpected("POST")
+        return {"sid": result["sid"], "status": result["status"]}
+
     def call(self, to, audio_url, callback_url, recording_callback_url=None):
         if to != self.config.get("GRITFIT_TEST_PHONE") or not audio_url.startswith("https://") or not callback_url.startswith("https://"):
             raise ProviderError("Calls require the configured pilot recipient and HTTPS media/callback URLs.")
         if recording_callback_url is not None and not recording_callback_url.startswith("https://"):
             raise ProviderError("Recording callbacks require a public HTTPS URL.")
-        twiml = ('<Response><Say>This is your Gritfit reminder. Here are your own words.</Say>'
-                 '<Play>' + escape(audio_url) + '</Play><Gather input="speech" timeout="5" action="' + escape(callback_url, {'"': '&quot;'}) +
-                 '"><Say>Would you like to recommit?</Say></Gather></Response>')
+        intro = ('<Response><Say>This is your Gritfit reminder. Here are your own words.</Say>'
+                 '<Play>' + escape(audio_url) + '</Play>')
+        if recording_callback_url:
+            twiml = (intro + '<Say>Would you like to recommit? Your reply will be recorded with your consent.</Say>'
+                     '<Record maxLength="30" timeout="5" transcribe="false" action="' + escape(callback_url, {'"': '&quot;'}) +
+                     '" recordingStatusCallback="' + escape(recording_callback_url, {'"': '&quot;'}) +
+                     '" recordingStatusCallbackEvent="completed" recordingStatusCallbackMethod="POST"/>'
+                     '<Say>Your next step is waiting in Gritfit.</Say></Response>')
+        else:
+            twiml = (intro + '<Gather input="speech" timeout="5" action="' + escape(callback_url, {'"': '&quot;'}) +
+                     '"><Say>Would you like to recommit?</Say></Gather></Response>')
         sid = self.config.get("TWILIO_ACCOUNT_SID", "")
         data = {"To": to, "From": self.config.get("TWILIO_FROM_NUMBER", ""), "Twiml": twiml,
                 "StatusCallback": callback_url, "StatusCallbackEvent": "completed", "Timeout": "25"}
-        if recording_callback_url:
-            data.update(Record="true", RecordingStatusCallback=recording_callback_url,
-                        RecordingStatusCallbackEvent="completed", RecordingStatusCallbackMethod="POST")
         result = self.json("POST", f"https://api.twilio.com/2010-04-01/Accounts/{quote(sid, safe='')}/Calls.json",
                          auth=(sid, self.config.get("TWILIO_AUTH_TOKEN", "")), data=data)
         if not isinstance(result.get("sid"), str) or not result["sid"] or not isinstance(result.get("status"), str) or not result["status"]:

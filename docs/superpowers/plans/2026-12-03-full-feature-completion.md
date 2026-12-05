@@ -52,41 +52,41 @@
 
 **Files:** `backend/domain.py`, `backend/devices.py`, `backend/store.py`, `tests/test_domain.py`, `tests/test_devices.py`
 
-- [ ] Add tests for a per-commitment distraction threshold (default 50%, configurable from 10–100%) and accepted workout evidence.
-- [ ] Accept signed partner attendance/QR evidence through a normalized webhook contract (`POST /webhooks/gym`, timestamped HMAC-SHA256 over raw body); preserve Health Connect and usage evidence.
-- [ ] Reject replayed, expired, manual, or out-of-window evidence; only trusted evidence can release the virtual stake.
-- [ ] Run focused tests, then the existing suite; commit the task.
+- [x] Add tests for a per-commitment distraction threshold (default 50%, configurable from 10–100%) and accepted workout evidence.
+- [x] Accept signed partner attendance/QR evidence through a normalized webhook contract (`POST /webhooks/gym`, timestamped HMAC-SHA256 over raw body); preserve Health Connect and usage evidence.
+- [x] Reject replayed, expired, manual, or out-of-window evidence; only trusted evidence can release the virtual stake.
+- [x] Run focused tests, then the existing suite; commit the task.
 
 ### Task 2: Persistent event runner and safe agent orchestration
 
 **Files:** new `backend/jobs.py`, `backend/store.py`, `backend/app.py`, `backend/agent.py`, `tests/test_agent.py`, new `tests/test_jobs.py`
 
-- [ ] Add tests for idempotent due-job claims, restart recovery, and event-triggered runs.
-- [ ] Expose `enqueue_job(db, key, user_id, kind, payload, run_at)`, `claim_due(db, now, lease_seconds=60)`, `complete_job(db, job_id)`, and `retry_job(db, job_id, error, run_at)` in `backend/jobs.py`; persist attempts and lease expiry in SQLite.
-- [ ] Persist window-open, close, grace-deadline, and cleanup jobs; keep a free local worker and recover expired leases after restart.
-- [ ] Feed due events to the deterministic coach by default and to the optional bounded Claude tool loop only when configured.
-- [ ] Expose `process_agent_event(store, user_id, event_id)`; persist a bounded input snapshot and tool/result summaries and return safe text fallback on model failure.
-- [ ] Ensure every requested tool still passes `GuardedTools`; run focused and existing tests; commit the task.
+- [x] Add tests for idempotent due-job claims, restart recovery, and event-triggered runs.
+- [x] Expose `enqueue_job(db, key, user_id, kind, payload, run_at)`, `claim_due(db, now, lease_seconds=60)`, `complete_job(db, job_id)`, and `retry_job(db, job_id, error, run_at)` in `backend/jobs.py`; persist attempts and lease expiry in SQLite.
+- [x] Persist window-open, close, grace-deadline, and cleanup jobs; keep a free local worker and recover expired leases after restart.
+- [x] Feed due events to the deterministic coach by default and to the optional bounded Claude tool loop only when configured.
+- [x] Expose `process_agent_event(store, user_id, event_id)`; persist a bounded input snapshot and tool/result summaries and return safe text fallback on model failure.
+- [x] Ensure every requested tool still passes `GuardedTools`; run focused and existing tests; commit the task.
 
 ### Task 3: Payment and messaging callbacks
 
 **Files:** `backend/providers/__init__.py`, `backend/integrations.py`, `.env.example`, `tests/test_providers.py`, `tests/test_integrations.py`
 
-- [ ] Verify Pine Labs `webhook-id`, `webhook-timestamp`, and `webhook-signature` (`v1,<base64>`) using HMAC-SHA256 over `id.timestamp.raw_body`, Base64-decoded `PINELABS_WEBHOOK_SECRET`, and a 5-minute timestamp window.
-- [ ] Deduplicate receipts, map to the merchant reference, emit a normalized event and reconcile with Get Order because notifications may arrive out of order; keep UAT-only policy.
-- [ ] Route all approved WhatsApp templates, parse inbound self-reports into `checkin.claimed`, and keep them unverified until separate workout evidence arrives.
-- [ ] Add tests for invalid signatures, replay, out-of-order statuses, allowed templates, inbound self-report, and delivery receipts.
-- [ ] Run focused and existing tests; commit the task.
+- [x] Verify Pine Labs `webhook-id`, `webhook-timestamp`, and `webhook-signature` (`v1,<base64>`) using HMAC-SHA256 over `id.timestamp.raw_body`, Base64-decoded `PINELABS_WEBHOOK_SECRET`, and a 5-minute timestamp window.
+- [x] Deduplicate receipts, map to the merchant reference, emit a normalized event and reconcile with Get Order because notifications may arrive out of order; keep UAT-only policy.
+- [x] Route all approved WhatsApp templates, parse inbound self-reports into `checkin.claimed`, and keep them unverified until separate workout evidence arrives.
+- [x] Add tests for invalid signatures, replay, out-of-order statuses, allowed templates, inbound self-report, and delivery receipts.
+- [x] Run focused and existing tests; commit the task.
 
 ### Task 4: Recorded calls, transcription, retries and fallback
 
 **Files:** `backend/providers/__init__.py`, `backend/integrations.py`, `backend/store.py`, `.env.example`, `tests/test_providers.py`, `tests/test_integrations.py`
 
-- [ ] Add a separate `call_recording_consent` flag and tests for consented recording instructions, call/recording callback signature and correlation, bounded recording download, Gnani transcription, retries, and WhatsApp/text fallback.
-- [ ] Ask for explicit call-recording consent; receive recording-ready callbacks and pass only that call's audio to Gnani STT when configured. Do not request Twilio's paid transcription.
-- [ ] Store a minimal transcript/status and delete transient call audio according to the configured retention period.
-- [ ] Preserve quiet hours, one-call-per-day/two-per-week caps, two-channel recovery eligibility, and non-financial fallback.
-- [ ] Run focused and existing tests; commit the task.
+- [x] Add a separate `call_recording_consent` flag and tests for consented recording instructions, call/recording callback signature and correlation, bounded recording download, Gnani transcription, retries, and WhatsApp/text fallback.
+- [x] Ask for explicit call-recording consent; receive recording-ready callbacks and pass only that call's audio to Gnani STT when configured. Do not request Twilio's paid transcription.
+- [x] Store a minimal transcript/status and delete transient call audio according to the configured retention period.
+- [x] Preserve quiet hours, one-call-per-day/two-per-week caps, two-channel recovery eligibility, and non-financial fallback.
+- [x] Run focused and existing tests; commit the task.
 
 ### Task 5: Operational review, dispute and privacy controls
 

@@ -209,11 +209,13 @@ class PaymentAndMessageCallbacks(unittest.TestCase):
 
     def test_approved_message_template_is_selected_from_message_record(self):
         state = json.loads(json.dumps(self.state))
+        state["windows"][0].update(state="completed", verified_at=datetime.now(timezone.utc).isoformat())
         state["messages"] = [{"id": "message-1", "direction": "outbound", "created_at": state["clock"],
                                "external_eligible": True, "window_id": self.window["id"],
                                "template_name": "release_confirmation", "template_variables": ["Asha", "strength"]}]
         with self.store.connect() as db:
             db.execute("UPDATE users SET state=? WHERE id=?", (json.dumps(state), self.user_id))
+            db.execute("UPDATE external_stakes SET status='CANCELLED' WHERE window_id=?", (self.window["id"],))
             queue(db, self.user_id, "wa:message-1", "whatsapp", {"message_id": "message-1"})
 
         class CaptureTemplate:
@@ -227,7 +229,9 @@ class PaymentAndMessageCallbacks(unittest.TestCase):
         provider = CaptureTemplate()
         with patch.dict(os.environ, {"GRITFIT_ENABLE_EXTERNAL": "true", "GRITFIT_TEST_PHONE": "+911111111111"}), \
                 patch("backend.integrations.WhatsApp", return_value=provider):
-            ExternalRuntime(self.store).process_one()
+            with patch("backend.integrations.datetime") as clock:
+                clock.now.return_value = datetime.now(timezone.utc).replace(hour=12)
+                ExternalRuntime(self.store).process_one()
         self.assertEqual(provider.sent, ("+911111111111", "release_confirmation", ["Asha", "strength"]))
 
 

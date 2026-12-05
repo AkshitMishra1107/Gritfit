@@ -22,7 +22,7 @@ class CallRecordingFlow(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.store = Store(Path(self.tmp.name) / "call-recordings.sqlite")
-        self.now = datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc)
+        self.now = datetime.now(timezone.utc).replace(hour=12, minute=0, second=0, microsecond=0)
         self.user_id = "recording-user"
         self.window_id = "window-recording"
         self.call_sid = "CA" + "a" * 32
@@ -277,8 +277,10 @@ class TwilioRecordingAdapter(unittest.TestCase):
         first = dict(parse_qs(requests[0].content.decode()))
         second = dict(parse_qs(requests[1].content.decode()))
         self.assertNotIn("Record", first)
-        self.assertEqual(second["Record"], ["true"])
-        self.assertEqual(second["RecordingStatusCallback"], ["https://gritfit.test/webhooks/twilio/recording?job_id=call-1"])
+        self.assertNotIn("Record", second)
+        self.assertIn('<Record maxLength="30" timeout="5" transcribe="false"', second["Twiml"][0])
+        self.assertIn('recordingStatusCallback="https://gritfit.test/webhooks/twilio/recording?job_id=call-1"', second["Twiml"][0])
+        self.assertNotIn("<Record", first["Twiml"][0])
         self.assertNotIn("Transcribe", second)
 
     def test_recording_download_uses_bounded_authenticated_wav_endpoint(self):

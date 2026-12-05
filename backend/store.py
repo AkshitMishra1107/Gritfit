@@ -1,6 +1,7 @@
 """SQLite transactions keep decisions, account state and the ledger together."""
 import json
 import sqlite3
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from .integrations import SCHEMA, enqueue
@@ -42,9 +43,30 @@ class Store:
                 CREATE INDEX IF NOT EXISTS jobs_due ON jobs(status, run_at, lease_until);
                 CREATE TABLE IF NOT EXISTS voice_samples (
                     user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-                    content BLOB NOT NULL, mime TEXT NOT NULL, reason TEXT NOT NULL
+                    content BLOB NOT NULL, mime TEXT NOT NULL, reason TEXT NOT NULL,
+                    created_at REAL NOT NULL DEFAULT 0
                 );
+                CREATE TABLE IF NOT EXISTS disputes (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    window_id TEXT NOT NULL,
+                    reason TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'open',
+                    created_at TEXT NOT NULL,
+                    resolved_at TEXT,
+                    resolution TEXT,
+                    resolved_by TEXT REFERENCES users(id) ON DELETE SET NULL
+                );
+                CREATE INDEX IF NOT EXISTS disputes_user ON disputes(user_id, created_at);
+                CREATE UNIQUE INDEX IF NOT EXISTS disputes_one_open_per_window ON disputes(user_id,window_id) WHERE status='open';
             """)
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(voice_samples)")}
+            if "created_at" not in columns:
+                db.execute("ALTER TABLE voice_samples ADD COLUMN created_at REAL NOT NULL DEFAULT 0")
+            db.execute("UPDATE voice_samples SET created_at=? WHERE created_at<=0", (time.time(),))
+            dispute_columns = {row["name"] for row in db.execute("PRAGMA table_info(disputes)")}
+            if "resolved_by" not in dispute_columns:
+                db.execute("ALTER TABLE disputes ADD COLUMN resolved_by TEXT REFERENCES users(id) ON DELETE SET NULL")
             db.executescript(SCHEMA)
 
     @contextmanager

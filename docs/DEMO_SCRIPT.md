@@ -10,10 +10,11 @@
 4. **Show recovery after a miss.** Reset or choose the missed-session scenario. Advance to the reminder and recovery steps. Explain that a promise or manual check-in does not count as completion evidence, and that a recovery window gives the person a chance to restart.
 5. **Show the demo-only consequence.** Choose the no-response ending and follow its steps. Point out the clear demo label and virtual-points entry. It cannot create a real payment or affect a personal account.
 6. **Show Connections.** Open Connections and explain which integrations have code paths and are waiting for each provider account, keys, approvals, and explicit consent. All are disabled by default.
+7. **Show privacy controls on a personal account.** The demo stays isolated from disputes and external integrations. On a local personal account, show separate AI and call-recording consent, configured retention, data export, plan cancellation, and the review-request flow. To enable Admin review, privately obtain the existing operator account's ID with `python -m backend.admin reviewer@example.com`, set `GRITFIT_ADMIN_USER_IDS` to that ID, and restart the server.
 
 ## Suggested explanation
 
-“Gritfit makes it easier to return to a fitness routine after a miss. It plans the sessions, gives a person time to recover, and records what actually happened. The demo makes the outcomes repeatable. The app and Android companion are built locally; connecting calling, WhatsApp, voice processing, or sandbox payments requires the relevant test accounts and approvals, and those connections are intentionally switched off by default.”
+“Gritfit makes it easier to return to a fitness routine after a miss. It plans sessions, gives a person time to recover, and explains what the app can and cannot verify. The demo makes outcomes repeatable. The app and Android companion are built locally; connecting calling, WhatsApp, voice processing, gym partners, or sandbox payments requires the relevant test accounts and approvals, and those connections are intentionally switched off by default.”
 
 ## Questions to expect
 

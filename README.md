@@ -6,8 +6,11 @@ Gritfit is a recovery-first fitness commitment app. It helps someone set a routi
 
 - Responsive web app with local accounts, a clearly isolated demo, onboarding, commitments, schedules, timed sessions, an in-app recovery coach, activity history, settings, data export, and account deletion.
 - FastAPI and SQLite backend with persistent state, per-account isolation, CSRF protection, request limits, a transactional event ledger, and a server-side recovery rules engine.
-- Private voice recording and replay; an optional, consent-gated Gnani voice workflow with a spoken ownership challenge and audio normalization.
-- Guarded provider adapters and durable outbox for Gnani, Pine Labs sandbox, Meta WhatsApp Cloud, and Twilio. Signed/deduplicated WhatsApp and Twilio callbacks, delivery-attempt receipts, and provider reconciliation are implemented. External effects are off by default.
+- Evidence history distinguishes self-reports, app timers, un-attested Android data, and signed gym-partner check-ins. Users can dispute a recorded outcome, cancel a plan, export records, and remove their account.
+- Admin review is available only to existing accounts on the server-side `GRITFIT_ADMIN_USER_IDS` allowlist. It shows bounded operational summaries without voice, prompt snapshots, model replies, or provider credentials.
+- Private voice recording and replay; optional, consent-gated Gnani voice cloning and transcription with a spoken ownership challenge, audio normalization, call recording, retention, and remote deletion handling.
+- Guarded provider adapters and durable outbox for Gnani, Pine Labs UAT, Meta WhatsApp Cloud, Twilio Voice, and signed gym attendance/QR callbacks. Signature checks, deduplication, delivery receipts, bounded retries, and order reconciliation are implemented. External effects are off by default.
+- Approved WhatsApp lifecycle templates and weekly summaries, SMS fallback after failed message delivery, and a recorded affirmative reply that can recommit without verifying a workout.
 - Optional local Ollama coaching. Optional Claude tool use is gated separately and cannot bypass server rules or initiate an unconsented external action.
 - Android companion source for Health Connect exercise sessions and app-usage totals, with explicit Android permissions, encrypted pairing credentials, optional periodic sync, and privacy controls.
 - An isolated scenario lab for rehearsing a completed session, a missed session, recovery, and a stake forfeiture without touching a personal account or a real payment.
@@ -51,6 +54,8 @@ Use **Open demo** on the sign-in screen. It opens a disposable demo account with
 
 For a short presentation script, see [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md). Use a personal account instead when showing local signup, creating a commitment, recording a voice reason, exporting data, or deleting the account.
 
+For a free hosted presentation, [docs/HOSTING.md](docs/HOSTING.md) provides a Render Blueprint and Vercel setup. Free cloud previews use temporary storage and are intended for demonstrations; use the persistent local app for records you want to keep. The current Vercel preview requires Vercel sign-in because deployment protection is enabled.
+
 ## Android companion
 
 The native Android app source is in `android/`. It pairs to a Gritfit account and can collect app-usage totals and Health Connect exercise sessions only after the user grants those permissions. The Android project builds a debug APK and runs its JVM unit tests in GitHub Actions. Download the `gritfit-android-debug` artifact from a successful workflow run, or build locally with JDK 17, Android SDK 36, and Gradle 8.11.1:
@@ -65,7 +70,9 @@ Install the APK on an Android device, open **Connections** in Gritfit, pair it, 
 
 All external providers are disabled by default (`GRITFIT_ENABLE_EXTERNAL=false`). The core local experience and deterministic coach stay usable with that setting. The provider modules contain the request/response, idempotency, webhook, consent, and reconciliation paths; having the code does not mean an external service is connected or verified. The Connections screen reports configuration status.
 
-To configure a provider, first create and approve the relevant provider account, use its test/sandbox environment, put credentials in a private local `.env` copied from `.env.example`, and then explicitly enable external effects. Never put a credential in GitHub. Keep a phone number in the test-recipient allowlist. Gnani voice processing requires the person's voice and separate confirmation to send that recording; FFmpeg is needed to convert browser WebM audio for Gnani. Pine Labs is sandbox-only and reconciles order state by reference; there is no signed Pine Labs status webhook in this version. Twilio reminders play prepared audio and use speech Gather callbacks; calls are not recorded and phone audio is not sent to Gnani. WhatsApp needs approved templates and a verified callback. Twilio can incur charges outside a test account. Ollama runs on the same computer when installed; Claude requires an Anthropic key and may incur API charges.
+To configure a provider, first create and approve the relevant provider account, use its test/sandbox environment, put credentials in a private local `.env` copied from `.env.example`, and then explicitly enable external effects. Never put a credential in GitHub. Keep a phone number in the test-recipient allowlist. Gnani voice processing requires the person's voice, separate confirmation to send it, and a fresh spoken ownership check; FFmpeg converts browser WebM audio for Gnani. Pine Labs is UAT-only; signed events are deduplicated and reconciled against current order status. Twilio recording and transcription require separate recording consent plus voice and external-service consent. WhatsApp needs approved templates and a verified callback. Provider accounts and phone services may charge. Ollama runs on the same computer when installed; Claude requires an Anthropic key and may incur API charges.
+
+The gym callback is a generic partner contract. It does not directly connect to Cult.fit or another gym network; a partner must implement the signed event contract and receive the user's explicit check-in consent. The code does not claim a partnership or hardware-backed proof.
 
 Some provider access, phone numbers, payment sandboxes, approvals, hosting, and model usage may not be free. None is required for the local demonstration. Do not enable real calling or payment collection from this build. A public installation also needs HTTPS, a persistent private database and audio store, protected secrets, operational monitoring, and a deployment security review.
 
@@ -75,7 +82,7 @@ Some provider access, phone numbers, payment sandboxes, approvals, hosting, and 
 Copy-Item .env.example .env
 ```
 
-For ordinary local use, there is no need to change the example values. `.env` and the local database are ignored by Git. `GRITFIT_PUBLIC_URL` is only needed for callbacks from a provider to a reachable HTTPS deployment. Optional provider fields and their switches are listed with comments in [.env.example](.env.example).
+For ordinary local use, there is no need to change the example values. `.env` and the local database are ignored by Git. `GRITFIT_PUBLIC_URL` is only needed for callbacks from a provider to a reachable HTTPS deployment. See [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md) for every variable, consent gate, callback and account prerequisite.
 
 ## Verification
 
@@ -83,7 +90,7 @@ For ordinary local use, there is no need to change the example values. `.env` an
 python -m pip install -r requirements-dev.txt
 python -m unittest discover -s tests -v
 node --check web/app.js
-python -m compileall -q backend run.py
+python -m compileall -q backend run.py index.py
 ```
 
 GitHub Actions runs those checks and builds/tests the Android companion. Run the same checks locally after changing the app. The CI uploads the debug APK as `gritfit-android-debug` when the Android job succeeds.
@@ -102,6 +109,8 @@ GitHub Actions runs those checks and builds/tests the Android companion. Run the
 
 ## Status and limits
 
-The local app, demo scenarios, provider adapter code, Android source, and automated checks are implemented. External accounts and live provider callbacks have not been configured in this workspace, so no live third-party delivery or payment has been verified. The default build stores user data locally. This is a runnable prototype and integration foundation, not a claim of verified clinical or exercise evidence, live provider approval, or production hosting.
+The local app, demo scenarios, provider adapter code, Android source, privacy/admin controls, and automated checks are implemented. The latest recorded pull request checks passed the app and Android jobs, and Vercel reported a successful preview deployment. External accounts and live provider callbacks have not been configured in this workspace, so no live third-party delivery or payment has been verified. This is a runnable prototype and integration foundation, not a claim of verified clinical or exercise evidence, live provider approval, or production hosting.
 
 The build plan, design notes, and checkpoint history are in [docs/BUILD_PLAN.md](docs/BUILD_PLAN.md), [DESIGN.md](DESIGN.md), and [docs/CHECKPOINTS.md](docs/CHECKPOINTS.md).
+
+The section-by-section delivery map is [docs/DELIVERY_STATUS.md](docs/DELIVERY_STATUS.md). User-facing [privacy](web/privacy.html) and [virtual stake terms](web/terms.html) pages are linked in the app.

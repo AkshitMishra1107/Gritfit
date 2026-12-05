@@ -101,9 +101,16 @@ class ExternalConnections(unittest.TestCase):
             self.assertEqual(db.execute('SELECT count(*) FROM outbox').fetchone()[0],0)
 
     def test_only_explicitly_eligible_recovery_messages_are_sent_to_whatsapp(self):
-        consented='2026-12-07T12:35:00+00:00'
+        now=datetime.now(timezone.utc)
+        consented=(now-timedelta(minutes=5)).isoformat()
         state=seed_demo()
         state.update(demo=False,external_opt_in=True,external_phone='+911111111111',external_consented_at=consented)
+        state['commitment']['created_at']=(now-timedelta(days=1)).isoformat()
+        state['windows']=state['windows'][:1]
+        state['windows'][0].update(state='missed',recovery_state='SoftNudge',
+                                   opens_at=(now-timedelta(hours=1)).isoformat(),
+                                   closes_at=(now-timedelta(minutes=40)).isoformat(),
+                                   grace_deadline=(now+timedelta(hours=23)).isoformat())
         state['messages']=[
             {'id':'welcome','direction':'outbound','created_at':consented},
             {'id':'recovery','direction':'outbound','created_at':consented,'external_eligible':True,

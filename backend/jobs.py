@@ -92,10 +92,25 @@ def retry_job(db, job_id, error, run_at):
     return True
 
 
+def schedule_weekly_summary(db, user_id, state, now=None):
+    commitment = state.get("commitment") or {}
+    if state.get("demo") or commitment.get("status") != "active" or not commitment.get("id"):
+        return
+    now = now or datetime.now(timezone.utc)
+    monday = now.date() - timedelta(days=now.weekday())
+    summary_at = datetime.combine(monday, clock_time(hour=9), tzinfo=timezone.utc)
+    if summary_at <= now:
+        summary_at += timedelta(days=7)
+    week = summary_at.strftime("%G-W%V")
+    enqueue_job(db, f"weekly-summary:{user_id}:{commitment['id']}:{week}", user_id,
+                "weekly_summary", {"commitment_id": commitment["id"], "week": week}, summary_at)
+
+
 def schedule_state_jobs(db, user_id, state):
     """Persist window transitions and newly written domain events by stable IDs."""
     if state.get("demo"):
         return
+    schedule_weekly_summary(db, user_id, state)
     for item in state.get("events", [])[-100:]:
         event_id = item.get("id")
         if not event_id:
@@ -154,6 +169,36 @@ def _run_cleanup(store, now):
         schedule_cleanup_job(db, now)
     from .integrations import cleanup_call_recordings
     cleanup_call_recordings(store, now)
+    from .privacy import cleanup_voice_data
+    cleanup_voice_data(store, now)
+    from .integrations import queue_nightly_reconciliation
+    queue_nightly_reconciliation(store, now)
+
+
+def _run_weekly_summary(store, job, now):
+    from .domain import event, message
+    from .integrations import queue_lifecycle_template
+    import os
+    with store.connect() as db:
+        row = db.execute("SELECT state FROM users WHERE id=? AND demo=0", (job["user_id"],)).fetchone()
+        if not row:
+            return
+        state = json.loads(row["state"])
+        commitment = state.get("commitment") or {}
+        if commitment.get("status") != "active" or commitment.get("id") != job["payload"].get("commitment_id"):
+            return
+        summary_key = commitment["id"] + ":" + str(job["payload"].get("week") or now.strftime("%G-W%V"))
+        if any(item.get("summary_key") == summary_key for item in state.get("events", [])):
+            schedule_weekly_summary(db, job["user_id"], state, now)
+            return
+        completed = sum(bool(w.get("state") == "completed" and w.get("verified_at")
+                            and now - timedelta(days=7) <= dt(w["verified_at"]) <= now) for w in state.get("windows", []))
+        message(state, f"Your weekly reflection: {completed} session(s) completed. Each return is progress. Choose the next step that fits your week.", now)
+        event(state, "summary.weekly", "The weekly recovery summary is ready.", now)["summary_key"] = summary_key
+        if state.get("external_opt_in") and os.environ.get("GRITFIT_ENABLE_EXTERNAL", "").lower() == "true":
+            queue_lifecycle_template(db, job["user_id"], state, "weekly_summary", "wa-summary:" + job["id"])
+        store.save(db, job["user_id"], state)
+        schedule_weekly_summary(db, job["user_id"], state, now)
 
 
 def process_due_jobs(store, now=None, limit=50):
@@ -178,6 +223,8 @@ def process_due_jobs(store, now=None, limit=50):
             elif job["kind"] == "call_retry":
                 from .integrations import run_call_retry
                 run_call_retry(store, job, now=now)
+            elif job["kind"] == "weekly_summary":
+                _run_weekly_summary(store, job, now)
             else:
                 raise ValueError("Unknown local job kind.")
             with store.connect() as db:

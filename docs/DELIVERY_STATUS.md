@@ -1,0 +1,33 @@
+# Build-guide delivery map
+
+This maps the supplied **Gritfit — Build Guide (from scratch).docx** to the repository. The accepted implementation is local-first: SQLite and a durable SQLite job/outbox queue replace the suggested Postgres/Redis services for the free runnable default. External providers remain disabled until credentials, approvals and explicit user consent are supplied. Provider connectivity testing was deferred by the owner.
+
+| Guide requirement | Implementation and review evidence | Setup still required |
+|---|---|---|
+| §§1–3: onboarding, commitments, recovery and backend truth | `backend/domain.py`, `backend/app.py`, `backend/store.py`; responsive `web/`; domain and API tests | None for local mode; default stakes are virtual points |
+| §4: free run, account/configuration boundary | `start.ps1`, `run.py`, Docker files, `.env.example`, README and `INTEGRATIONS.md` | Optional provider accounts, private keys, approvals and current vendor-contract validation |
+| §4: privacy, consent and stake terms | `web/privacy.html`, `web/terms.html`; Settings/Connections controls and links | Operator privacy/contact/backups arrangements for any public deployment; production payment terms require separate review |
+| §5: account, commitment, windows, evidence, usage, escalation, message and audit records | SQLite schema plus transactional per-account state, append-only event IDs, bounded agent-run records; `tests/test_api.py`, `tests/test_devices.py` | Managed database/audio storage for public production; local SQLite is private installation storage and is not application-encrypted |
+| §6: state transitions, exact-window usage, configurable distraction threshold | `backend/domain.py`, `backend/devices.py`; threshold and gym consent in onboarding/Settings; `tests/test_domain.py`, `tests/test_devices.py` | Real device permission or gym-partner evidence for connected demonstrations |
+| §7: model tool loop, guardrails, bounded audit and fallback | `backend/agent.py`, `backend/jobs.py`; optional Claude, local Ollama and deterministic fallback; `tests/test_agent.py`, `tests/test_jobs.py` | Claude key/model plus separate sharing consent, or local Ollama installation |
+| §8.1: UAT checkout, signed payment callbacks, deduplication, uncertainty and reconciliation | `backend/providers/`, `backend/integrations.py`; explicit monotonic order-state graph, guarded capture, daily reconciliation; provider/payment tests | Approved Pine Labs UAT account with pre-authorization, hosted card authorization, current signature/endpoint verification; production collection stays unavailable |
+| §8.2: Gnani embedding, exact-reason TTS, STT, ownership challenge and deletion | `backend/audio.py`, provider and integration modules; voice/recording tests | Gnani account with voice permissions, supported model and optional FFmpeg for browser audio conversion |
+| §8.3: telephony playback, bounded reply recording, transcription, recommit and fallback | Twilio adapter, signed correlated call/recording callbacks, Gnani transcription, `call.completed` event and guarded affirmative reply; call/provider tests | Telephony account/number, HTTPS callback, recording consent and applicable calling approvals |
+| §8.4: approved templates, inbound claims, signed delivery receipts and weekly summaries | WhatsApp adapter and durable lifecycle/weekly jobs; callbacks and provider-completion tests | Meta account, verified number, all templates approved and callback configured |
+| §8.5: Android usage and Health Connect | Kotlin companion in `android/`, pairing/revocation API, permission controls and signed-in sync; device tests and Android JVM tests | Compatible Android phone and explicit OS permissions; signals remain un-attested |
+| §8.6: evidence hierarchy and partner QR/attendance | Activity explains self-report versus timer/Android/signed-partner evidence; signed `/webhooks/gym`; tests cover window/consent/replay guards | Partner implementation for attendance/QR; proprietary Cult.fit/YourHour access and iOS entitlements are unavailable/V2 boundaries |
+| §9: repeatable end-to-end scenario | Isolated demo studio; `scripts/verify_demo.py` checks the running HTTP app through miss, partial data, escalation, recommit, completion and export | Provider-connected replay remains deferred until sandbox accounts are configured |
+| §10: failure safety, quiet hours, caps, SMS fallback, disputes, export and deletion | Guarded outbox, Twilio SMS fallback with signed delivery receipts, immutable-ID admin allowlist, dispute resolution, retention cleanup; privacy/provider tests | Provider availability and remote deletion completion; public deployment operations |
+| §§11–12: iterative checkpoints, tests, operating decisions and handoff | `CHECKPOINTS.md`, `BUILD_PLAN.md`, `DEMO_SCRIPT.md`, `HOSTING.md`, implementation plan, GitHub Actions and draft PR | Render sign-in/repository authorization to create the alternative hosted service; final production operating decisions are outside the free demo |
+
+## Decisions embodied in this build
+
+- One active commitment per account, one virtual stake per session, maximum 1,000 points per session, a 24-hour recovery window, and 8 AM–9 PM reminder hours in the chosen timezone.
+- A message or promise cannot release points. A server timer is labeled low-assurance app evidence. Android signals are permission-based and un-attested. A partner signature identifies its contract source, not physical certainty.
+- Voice calls are capped at one per rolling 24 hours and two per week. The guide's example of three calls over a few hours is bounded by this stricter anti-annoyance rule; the recovery-attempt requirement can use multiple channels.
+- No real money moves in normal local/demo operation. Pine Labs UAT is a separate, disabled pilot adapter. Issuer hold expiry, merchant eligibility, production payment handling and destination of real forfeited funds require account-specific approval before any production work.
+- The person can pause/cancel, revoke sharing, delete voice data, request outcome review, export records and delete their account. Existing operator accounts are authorized by immutable IDs; unverified email claims never grant admin access.
+
+## Verification boundary
+
+The repository's verification commands cover server rules, account isolation, signed callbacks, provider HTTP contracts with fakes, privacy lifecycle, JavaScript syntax, Python compilation, a running HTTP demo, and Android build/unit tests. These checks do not claim that unconfigured third parties delivered a real call/message, authorized a real card, or supplied a real exercise record. See `CHECKPOINTS.md` for the exact verified revisions and `HOSTING.md` for temporary-host limits.

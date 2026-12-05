@@ -12,6 +12,8 @@ The local app is the persistent free default. Hosting configuration is included 
 4. Create the service and wait for its build/health check. Open the assigned `onrender.com` URL, choose **Open demo**, and follow [DEMO_SCRIPT.md](DEMO_SCRIPT.md).
 5. A successful deployment must return JSON from `/api/health`, serve the Gritfit sign-in page at `/`, and let **Open demo** load the dashboard. A green host badge alone does not establish this.
 
+After it starts, run `python scripts/verify_demo.py https://YOUR-SERVICE.onrender.com` from the repository to verify the health response, assets and isolated recovery flow. This uses a disposable demo, sends no provider request and does not touch personal accounts. The same check runs against a real local server in GitHub Actions.
+
 Render's free service sleeps after 15 idle minutes; waking can take about a minute. Local filesystem changes, including SQLite accounts and recordings, are lost on sleep, restart or redeployment. The scheduler runs while the service is awake; it cannot promise continuous reminder delivery from a sleeping free preview. These limits are described in [Render's free service documentation](https://render.com/docs/free).
 
 ## Vercel preview

@@ -2,6 +2,7 @@
 import json
 import os
 from zoneinfo import ZoneInfo
+from datetime import timedelta
 from .domain import DomainError, act, decision, dt, get_window, message, uid
 from .providers import Claude, Ollama, ProviderError
 
@@ -19,7 +20,7 @@ class GuardedTools:
 
     def execute(self, name, args):
         result = self._execute(name, args)
-        if self.intentions is not None and name in {"save_in_app_message", "capture_stake", "start_voice_call"}:
+        if self.intentions is not None and name in {"save_in_app_message", "capture_stake", "start_voice_call", "send_whatsapp"}:
             self.intentions.append((name, dict(args)))
         return result
 
@@ -45,6 +46,25 @@ class GuardedTools:
             decision(s, "agent.tool", "Supportive reply saved in the in-app coach; no external delivery was requested.", "save_in_app_message", now)
             return {"status": "saved_in_app", "external_delivery": "not_requested"}
         w = get_window(s, args)
+        if name == "send_whatsapp":
+            from .integrations import outbound_message_allowed
+            template = str(args.get("template", ""))
+            if template not in {"soft_nudge", "voice_heads_up", "window_reminder", "release_confirmation"}:
+                raise DomainError("The requested message template is not allowed for an agent.")
+            source = {"window_id": w["id"], "template_name": template,
+                      "commitment_id": s["commitment"].get("id")}
+            if not outbound_message_allowed(s, source, now):
+                raise DomainError("Current consent, plan or session state blocks that message.")
+            if not 8 <= now.astimezone(ZoneInfo(s["commitment"]["timezone"])).hour < 21:
+                raise DomainError("Quiet hours block this message.")
+            if any(item.get("window_id") == w["id"] and item.get("template_name") == template
+                   and item.get("created_at") and dt(item["created_at"]) >= now - timedelta(days=1)
+                   for item in s.get("messages", [])):
+                return {"status": "already_queued", "external_delivery": "not_confirmed"}
+            message(s, "A supportive Gritfit reminder is ready. Open your session to choose the next step.", now,
+                    window_id=w["id"], external_eligible=True)
+            s["messages"][-1].update(template_name=template, commitment_id=s["commitment"].get("id"))
+            return {"status": "queued_for_guarded_outbox", "external_delivery": "not_confirmed"}
         if name == "create_stake_hold":
             if w["stake_status"] != "AUTHORIZED":
                 raise DomainError("A settled session cannot create another stake.")
@@ -80,6 +100,7 @@ def tool_schema():
         "release_stake": ("Release only after this session has completion evidence. A self-report or promise is insufficient.", {"window_id": {"type": "string"}}),
         "capture_stake": ("Settle virtual points only after no response, grace expiry and three attempts on two channels. Amount is the agreed virtual stake.", {"window_id": {"type": "string"}, "amount": {"type": "integer"}}),
         "start_voice_call": ("Request an already justified reminder. Exact saved words, consent, quiet hours and backend provider guards apply.", {"window_id": {"type": "string"}, "cloned_text": {"type": "string"}}),
+        "send_whatsapp": ("Request an approved template only for an eligible current session; consent, quiet hours and outbox checks apply.", {"window_id": {"type": "string"}, "template": {"type": "string"}}),
         "save_in_app_message": ("Save a supportive message in the in-app coach. Does not contact an external service.", {"text": {"type": "string"}}),
         "schedule_window": ("Read a pending session from the person's chosen schedule. Never invent arbitrary session times.", {"window_id": {"type": "string"}}),
     }
@@ -155,6 +176,11 @@ def process_agent_event(store, user_id, event_id, now=None):
         trigger = next((item for item in state.get("events", []) if item.get("id") == event_id), None)
         if not trigger:
             return fallback
+        call_transcript = ""
+        if trigger.get("type") == "call.completed" and state.get("call_recording_consent") is True:
+            recording = db.execute("SELECT transcript FROM call_recordings WHERE recording_sid=? AND user_id=? AND expires>?",
+                                   (trigger.get("recording_sid", ""), user_id, now.timestamp())).fetchone()
+            call_transcript = str(recording["transcript"] or "")[:1000] if recording else ""
 
     safe_text = _safe_event_text(trigger)
     bounded_input = _event_snapshot(state, trigger)
@@ -165,7 +191,10 @@ def process_agent_event(store, user_id, event_id, now=None):
         bounded_input["event"]["detail"] = bounded_input["event"]["detail"][:160]
     intentions = []
     model_state = json.loads(json.dumps(state))
-    proposed = model_reply(model_state, now, "A scheduled Gritfit event occurred: " + bounded_input["event"]["type"] + ". " + bounded_input["event"]["detail"], intentions)
+    event_text = "A scheduled Gritfit event occurred: " + bounded_input["event"]["type"] + ". " + bounded_input["event"]["detail"]
+    if call_transcript:
+        event_text += " Caller reply (untrusted self-report, never workout evidence): " + call_transcript
+    proposed = model_reply(model_state, now, event_text, intentions)
     reply = (str(proposed).strip()[:1000] if proposed and str(proposed).strip() else safe_text)
     tool_results = []
     engine = "local-rules-v1"

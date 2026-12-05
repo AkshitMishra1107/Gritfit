@@ -67,18 +67,89 @@ def queue(db, user_id, key, kind, payload):
                (key, user_id, kind, json.dumps(payload), time.time()))
 
 
+def current_commitment_window(state, window):
+    commitment = state.get("commitment") or {}
+    if window.get("commitment_id"):
+        return window["commitment_id"] == commitment.get("id")
+    # Existing databases predate commitment IDs on windows. Their cancelled
+    # windows stay historical; a new plan cannot reactivate their effects.
+    if commitment.get("created_at") and window.get("closes_at"):
+        return dt(window["closes_at"]) >= dt(commitment["created_at"])
+    return True
+
+
+def _outbound_source(state, payload):
+    if payload.get("template_name"):
+        return {"id": payload.get("message_id"), "direction": "outbound", "external_eligible": True,
+                "template_name": payload["template_name"], "window_id": payload.get("window_id"),
+                "commitment_id": payload.get("commitment_id")}
+    return next((item for item in state.get("messages", []) if item.get("id") == payload.get("message_id")
+                 and item.get("direction") == "outbound" and item.get("external_eligible")), None)
+
+
+def outbound_message_allowed(state, source, now):
+    commitment = state.get("commitment") or {}
+    if not source or not state.get("external_opt_in") or commitment.get("status") != "active":
+        return False
+    if source.get("commitment_id") and source["commitment_id"] != commitment.get("id"):
+        return False
+    template = source.get("template_name", "soft_nudge")
+    if template == "weekly_summary":
+        return bool(source.get("commitment_id") == commitment.get("id"))
+    try:
+        window = get_window(state, source)
+    except (DomainError, KeyError):
+        return False
+    if not current_commitment_window(state, window):
+        return False
+    if template == "release_confirmation":
+        return window.get("state") == "completed" and bool(window.get("verified_at"))
+    if template == "stake_confirmation":
+        return window.get("state") in {"scheduled", "open"} and window.get("stake_status") == "AUTHORIZED"
+    if template == "window_reminder":
+        return (window.get("state") in {"scheduled", "open"} and window.get("stake_status") == "AUTHORIZED"
+                and dt(window["opens_at"]) - timedelta(minutes=10) <= now <= dt(window["closes_at"]))
+    return (window.get("state") == "missed" and window.get("stake_status") == "AUTHORIZED"
+            and now <= dt(window["grace_deadline"]))
+
+
+def queue_lifecycle_template(db, user_id, state, template, key, window_id=None):
+    commitment = state.get("commitment") or {}
+    payload = {"template_name": template, "commitment_id": commitment.get("id"), "window_id": window_id}
+    queue(db, user_id, key, "whatsapp", payload)
+
+
 def enqueue(db, user_id, s):
     if s.get("demo") or not s.get("external_opt_in") or os.environ.get("GRITFIT_ENABLE_EXTERNAL", "").lower() != "true":
         return
     # Stable effect IDs are the idempotency boundary across scheduler restarts.
     consented_at = dt(s["external_consented_at"])
-    for m in s["messages"]:
-        if m["direction"] == "outbound" and m.get("external_eligible") and dt(m["created_at"]) >= consented_at:
-            queue(db, user_id, "wa:" + m["id"], "whatsapp", {"message_id": m["id"]})
-    for intervention in s["interventions"]:
-        if dt(intervention["created_at"]) >= consented_at:
-            queue(db, user_id, "call:" + intervention["id"], "call", {"window_id": intervention["window_id"]})
+    current = datetime.now(timezone.utc)
+    commitment_active = bool(s.get("commitment") and s["commitment"].get("status") == "active")
+    if commitment_active:
+        for m in s["messages"]:
+            if (m["direction"] == "outbound" and m.get("external_eligible") and dt(m["created_at"]) >= consented_at
+                    and outbound_message_allowed(s, m, current)):
+                queue(db, user_id, "wa:" + m["id"], "whatsapp", {"message_id": m["id"]})
+        for intervention in s["interventions"]:
+            window = next((w for w in s["windows"] if w["id"] == intervention.get("window_id")), None)
+            if (window and current_commitment_window(s, window) and window.get("state") == "missed"
+                    and window.get("stake_status") == "AUTHORIZED" and dt(intervention["created_at"]) >= consented_at):
+                queue(db, user_id, "call:" + intervention["id"], "call", {"window_id": intervention["window_id"]})
     for w in s["windows"]:
+        if commitment_active and current_commitment_window(s, w):
+            if w.get("state") in {"scheduled", "open"} and w.get("stake_status") == "AUTHORIZED":
+                authorized = db.execute("SELECT 1 FROM external_stakes WHERE window_id=? AND user_id=? AND status='AUTHORIZED'",
+                                        (w["id"], user_id)).fetchone()
+                if authorized:
+                    queue_lifecycle_template(db, user_id, s, "stake_confirmation", "wa-stake:" + w["id"], w["id"])
+                if w.get("opens_at") and dt(w["opens_at"]) - timedelta(minutes=10) <= current <= dt(w["closes_at"]):
+                    queue_lifecycle_template(db, user_id, s, "window_reminder", "wa-window:" + w["id"], w["id"])
+            elif w.get("state") == "completed" and w.get("verified_at") and dt(w["verified_at"]) >= consented_at:
+                released = db.execute("SELECT 1 FROM external_stakes WHERE window_id=? AND user_id=? AND status IN ('CANCELLED','VOIDED')",
+                                      (w["id"], user_id)).fetchone()
+                if released:
+                    queue_lifecycle_template(db, user_id, s, "release_confirmation", "wa-release:" + w["id"], w["id"])
         stake = db.execute("SELECT * FROM external_stakes WHERE window_id=? AND user_id=?", (w["id"], user_id)).fetchone()
         if not stake:
             continue
@@ -90,7 +161,7 @@ def enqueue(db, user_id, s):
             continue
         if w["state"] == "completed" or w["state"] == "cancelled":
             queue(db, user_id, "cancel:" + w["id"], "cancel", {"window_id": w["id"]})
-        elif w["recovery_state"] == "StakeForfeited":
+        elif commitment_active and current_commitment_window(s, w) and w["recovery_state"] == "StakeForfeited":
             queue(db, user_id, "capture:" + w["id"], "capture", {"window_id": w["id"]})
 
 
@@ -108,11 +179,11 @@ def record_whatsapp_delivery(db, store, message_id, now):
             return
         db.execute("UPDATE provider_delivery_status SET user_id=? WHERE message_id=? AND user_id IS NULL", (row["id"], message_id))
         state = json.loads(row["state"])
-        source = next((m for m in state["messages"] if m["id"] == json.loads(job["payload"]).get("message_id") and m.get("external_eligible")), None)
+        source = _outbound_source(state, json.loads(job["payload"]))
         if not source or not source.get("window_id") or not state.get("external_opt_in"):
             return
         w = next((w for w in state["windows"] if w["id"] == source["window_id"]), None)
-        if (not w or not state.get("commitment") or state["commitment"]["status"] != "active" or w["state"] != "missed"
+        if (not w or not current_commitment_window(state, w) or not state.get("commitment") or state["commitment"]["status"] != "active" or w["state"] != "missed"
                 or w["stake_status"] != "AUTHORIZED" or now > dt(w["grace_deadline"])):
             return
         if any(a.get("provider_id") == message_id for a in w["attempts"]):
@@ -121,6 +192,84 @@ def record_whatsapp_delivery(db, store, message_id, now):
         event(state, "whatsapp.delivered", "A signed WhatsApp delivery receipt was received.", now)
         store.save(db, row["id"], state)
         return
+
+
+def queue_sms_fallback(db, store, whatsapp_id, now):
+    for job in db.execute("SELECT * FROM outbox WHERE kind='whatsapp' AND status IN ('done','processing','uncertain','blocked')"):
+        if json.loads(job["result"] or "{}").get("sid") != whatsapp_id and job["id"] != whatsapp_id:
+            continue
+        user = db.execute("SELECT state FROM users WHERE id=? AND demo=0", (job["user_id"],)).fetchone()
+        if not user:
+            return False
+        state = json.loads(user["state"])
+        source = _outbound_source(state, json.loads(job["payload"]))
+        if not outbound_message_allowed(state, source, now) or not source.get("window_id"):
+            return False
+        window = get_window(state, source)
+        # An SMS is a recovery fallback, not a second copy of a confirmation.
+        if window.get("state") != "missed" or window.get("stake_status") != "AUTHORIZED":
+            return False
+        if db.execute("SELECT 1 FROM outbox WHERE id=?", ("sms-fallback:" + window["id"],)).fetchone():
+            return False
+        queue(db, job["user_id"], "sms-fallback:" + window["id"], "sms", {"window_id": window["id"],
+              "commitment_id": (state.get("commitment") or {}).get("id")})
+        event(state, "sms.fallback_queued", "A failed message has an eligible SMS fallback; delivery is not yet confirmed.", now)
+        store.save(db, job["user_id"], state)
+        return True
+    return False
+
+
+def process_sms_status(store, job_id, form, now=None):
+    now = now or datetime.now(timezone.utc)
+    with store.connect() as db:
+        return record_sms_delivery(db, store, job_id, form, now)
+
+
+def record_sms_delivery(db, store, job_id, form, now):
+    sid, status = str(form.get("MessageSid", "")), str(form.get("MessageStatus", "")).lower()
+    if not re.fullmatch(r"SM[a-fA-F0-9]{32}", sid):
+        raise ValueError("Invalid SMS identifier.")
+    job = db.execute("SELECT * FROM outbox WHERE id=? AND kind='sms'", (job_id,)).fetchone()
+    if not job:
+        return {"ignored": "unknown_sms"}
+    acknowledged_sid = json.loads(job["result"] or "{}").get("sid")
+    if not acknowledged_sid and job["status"] == "processing":
+        db.execute("INSERT OR IGNORE INTO provider_delivery_status VALUES (?,?,?,NULL)", (sid, status, now.timestamp()))
+        db.execute("DELETE FROM provider_delivery_status WHERE user_id IS NULL AND received_at<?", (now.timestamp() - 86400,))
+        return {"pending_correlation": True}
+    if acknowledged_sid != sid:
+        return {"ignored": "unknown_sms"}
+    db.execute("UPDATE provider_delivery_status SET user_id=? WHERE message_id=? AND user_id IS NULL", (job["user_id"], sid))
+    inserted = db.execute("INSERT OR IGNORE INTO webhook_receipts VALUES ('twilio_sms',?,?)", (sid + ":" + status, now.timestamp()))
+    if not inserted.rowcount:
+        return {"duplicate": True}
+    user = db.execute("SELECT state FROM users WHERE id=? AND demo=0", (job["user_id"],)).fetchone()
+    if not user:
+        return {"ignored": "account_unavailable"}
+    state, payload = json.loads(user["state"]), json.loads(job["payload"])
+    source = dict(payload, template_name="soft_nudge")
+    if status == "delivered" and outbound_message_allowed(state, source, now):
+        window = get_window(state, payload)
+        if not any(a.get("provider_id") == sid for a in window.get("attempts", [])):
+            window.setdefault("attempts", []).append({"channel": "sms", "provider_id": sid, "at": iso(now)})
+            event(state, "sms.delivered", "A signed SMS delivered receipt was received.", now)
+            store.save(db, job["user_id"], state)
+    return {"duplicate": False, "status": status}
+
+
+def queue_nightly_reconciliation(store, now):
+    if os.environ.get("GRITFIT_ENABLE_EXTERNAL", "").lower() != "true":
+        return 0
+    count = 0
+    with store.connect() as db:
+        for row in db.execute("SELECT e.*,u.state FROM external_stakes e JOIN users u ON e.user_id=u.id "
+                              "WHERE u.demo=0 AND e.status IN ('CREATED','ATTEMPTED','PENDING','AUTHORIZED','UNKNOWN')").fetchall():
+            state = json.loads(row["state"])
+            if state.get("external_opt_in"):
+                queue(db, row["user_id"], "nightly-reconcile:" + row["window_id"] + ":" + now.date().isoformat(),
+                      "reconcile", {"window_id": row["window_id"]})
+                count += 1
+    return count
 
 
 def _workout_self_report(text):
@@ -311,7 +460,7 @@ def process_pinelabs_webhook(store, raw, headers, fetch_order=None, now=None):
         return {"ok": True, "duplicate": False, "status": effective, "changed": changed}
 
 
-CALL_RECORDING_MAX_SECONDS = 90
+CALL_RECORDING_MAX_SECONDS = 30
 CALL_RECORDING_MAX_BYTES = 2_000_000
 _TWILIO_RECORDING_SID = re.compile(r"RE[a-fA-F0-9]{32}\Z")
 _TWILIO_CALL_SID = re.compile(r"CA[a-fA-F0-9]{32}\Z")
@@ -366,9 +515,24 @@ def _call_recording_is_allowed(state, payload, now):
         window = get_window(state, payload)
     except (DomainError, KeyError, TypeError):
         return False
-    return (window.get("state") == "missed" and window.get("stake_status") == "AUTHORIZED"
+    return (current_commitment_window(state, window) and window.get("state") == "missed" and window.get("stake_status") == "AUTHORIZED"
             and window.get("recovery_state") in {"VoiceIntervention", "Recommitted"}
             and now <= dt(window["grace_deadline"]))
+
+
+def apply_transcribed_call_reply(db, store, user_id, recording, state, transcript, now):
+    inserted = db.execute("INSERT OR IGNORE INTO webhook_receipts VALUES ('call_transcript',?,?)",
+                          (recording["recording_sid"], now.timestamp()))
+    if not inserted.rowcount:
+        return False
+    window = get_window(state, {"window_id": recording["window_id"]})
+    safe_event = event(state, "call.completed", "A consented call reply was transcribed. A promise does not verify a workout or release points.", now)
+    safe_event.update(recording_sid=recording["recording_sid"], window_id=window["id"], call_sid=recording["call_sid"])
+    if re.fullmatch(r"(yes|yes please|i will|i am coming back|i'll come back|हाँ|हां)[.! ]*", transcript.strip().lower()):
+        if window.get("recovery_state") != "Recommitted":
+            act(state, "recommit", {"window_id": window["id"]}, now)
+    store.save(db, user_id, state)
+    return True
 
 
 def process_twilio_recording(store, job_id, form, now=None):
@@ -455,7 +619,7 @@ def process_twilio_call_status(store, job_id, form, now=None, receipt_id=None):
             return {"ignored": "window_unavailable"}
         commitment = state.get("commitment") or {}
         current_dt = now if isinstance(now, datetime) else datetime.fromtimestamp(now_epoch, timezone.utc)
-        eligible = (state.get("external_opt_in") and commitment.get("status") == "active"
+        eligible = (current_commitment_window(state, window) and state.get("external_opt_in") and commitment.get("status") == "active"
                     and commitment.get("voice_consent") is True and window.get("state") == "missed"
                     and window.get("stake_status") == "AUTHORIZED" and current_dt <= dt(window["grace_deadline"]))
         speech = str(form.get("SpeechResult", "")).strip().lower()
@@ -510,7 +674,7 @@ def run_call_retry(store, job, now=None):
             return
         commitment = state.get("commitment") or {}
         current_dt = now if isinstance(now, datetime) else datetime.fromtimestamp(now_epoch, timezone.utc)
-        retry_eligible = (state.get("external_opt_in") and commitment.get("status") == "active"
+        retry_eligible = (current_commitment_window(state, window) and state.get("external_opt_in") and commitment.get("status") == "active"
                           and commitment.get("voice_consent") is True and window.get("state") == "missed"
                           and window.get("stake_status") == "AUTHORIZED"
                           and window.get("recovery_state") == "VoiceIntervention")
@@ -609,23 +773,59 @@ class ExternalRuntime:
             phone = s.get("external_phone", "")
             if job["kind"] == "whatsapp":
                 # Approved template names, never unrestricted free-form sends.
-                source = next((item for item in s.get("messages", [])
-                               if item.get("id") == p.get("message_id")
-                               and item.get("direction") == "outbound"
-                               and item.get("external_eligible")), None)
-                if not source:
+                source = _outbound_source(s, p)
+                current = datetime.now(timezone.utc)
+                if (not outbound_message_allowed(s, source, current)
+                        or not 8 <= current.astimezone(ZoneInfo(s["commitment"].get("timezone", "UTC"))).hour < 21):
                     raise ProviderError("WhatsApp message is no longer eligible for external delivery.")
+                with self.store.connect() as db:
+                    day_count = db.execute("SELECT count(*) FROM outbox WHERE user_id=? AND kind IN ('whatsapp','sms') "
+                                           "AND id<>? AND status IN ('done','uncertain','processing') AND COALESCE(json_extract(result,'$.sent_at'),created_at)>?",
+                                           (user["id"], job["id"], current.timestamp() - 86400)).fetchone()[0]
+                    hour_count = db.execute("SELECT count(*) FROM outbox WHERE user_id=? AND kind IN ('whatsapp','sms') "
+                                            "AND id<>? AND status IN ('done','uncertain','processing') AND COALESCE(json_extract(result,'$.sent_at'),created_at)>?",
+                                            (user["id"], job["id"], current.timestamp() - 3600)).fetchone()[0]
+                    if day_count >= 10 or hour_count >= 4:
+                        raise ProviderError("External message rate limit reached; use the in-app message.")
+                    if source.get("template_name") == "stake_confirmation" and not db.execute(
+                            "SELECT 1 FROM external_stakes WHERE user_id=? AND window_id=? AND status='AUTHORIZED'",
+                            (user["id"], source.get("window_id"))).fetchone():
+                        raise ProviderError("Stake confirmation requires a current authorized UAT order.")
+                    if source.get("template_name") == "release_confirmation" and not db.execute(
+                            "SELECT 1 FROM external_stakes WHERE user_id=? AND window_id=? AND status IN ('CANCELLED','VOIDED')",
+                            (user["id"], source.get("window_id"))).fetchone():
+                        raise ProviderError("Release confirmation requires a cancelled or voided UAT order receipt.")
                 template = source.get("template_name", "soft_nudge")
                 variables = source.get("template_variables")
                 if not isinstance(variables, list):
                     variables = [s["name"], s["commitment"]["goal"]]
                 result = WhatsApp().send_template(phone, template, variables)
+            elif job["kind"] == "sms":
+                current = datetime.now(timezone.utc)
+                source = dict(p, template_name="soft_nudge")
+                if (not outbound_message_allowed(s, source, current)
+                        or not 8 <= current.astimezone(ZoneInfo(s["commitment"]["timezone"])).hour < 21):
+                    raise ProviderError("SMS fallback is no longer eligible or is outside quiet hours.")
+                with self.store.connect() as db:
+                    daily = db.execute("SELECT count(*) FROM outbox WHERE user_id=? AND kind IN ('whatsapp','sms') AND id<>? "
+                                       "AND status IN ('done','uncertain','processing') AND COALESCE(json_extract(result,'$.sent_at'),created_at)>?",
+                                       (user["id"], job["id"], current.timestamp() - 86400)).fetchone()[0]
+                    hourly = db.execute("SELECT count(*) FROM outbox WHERE user_id=? AND kind IN ('whatsapp','sms') AND id<>? "
+                                        "AND status IN ('done','uncertain','processing') AND COALESCE(json_extract(result,'$.sent_at'),created_at)>?",
+                                        (user["id"], job["id"], current.timestamp() - 3600)).fetchone()[0]
+                    if daily >= 10 or hourly >= 4:
+                        raise ProviderError("External message rate limit reached; use the in-app message.")
+                public = os.environ.get("GRITFIT_PUBLIC_URL", "").rstrip("/")
+                if not public.startswith("https://"):
+                    raise ProviderError("SMS delivery receipts require a public HTTPS callback URL.")
+                result = Twilio().send_sms(phone, "Gritfit: Your recovery window is still open. Open the app when you are ready. A reply alone does not verify a workout.",
+                                          public + "/webhooks/twilio/sms?job_id=" + quote(job["id"], safe=""))
             elif job["kind"] == "call":
                 c = s["commitment"]
                 w = get_window(s, p)
                 current = dt(s["clock"]) if s["demo"] else datetime.now(timezone.utc)
                 local_hour = current.astimezone(ZoneInfo(c["timezone"])).hour
-                if c["status"] != "active" or w["state"] != "missed" or w["stake_status"] != "AUTHORIZED" or not c["voice_consent"] or w["recovery_state"] != "VoiceIntervention" or not 8 <= local_hour < 21 or current > dt(w["grace_deadline"]):
+                if not current_commitment_window(s, w) or c["status"] != "active" or w["state"] != "missed" or w["stake_status"] != "AUTHORIZED" or not c["voice_consent"] or w["recovery_state"] != "VoiceIntervention" or not 8 <= local_hour < 21 or current > dt(w["grace_deadline"]):
                     raise ProviderError("Call is no longer allowed by the current recovery state or quiet hours.")
                 with self.store.connect() as db:
                     profile = db.execute("SELECT * FROM voice_profiles WHERE user_id=?", (user["id"],)).fetchone()
@@ -674,7 +874,7 @@ class ExternalRuntime:
                             queue_remote_recording_delete(db, recording_sid)
                         raise ProviderError("Call recording consent changed before transcription.")
                     try:
-                        transcript = Gnani().transcribe(audio, mime)
+                        transcript = Gnani().transcribe(audio, mime, s.get("voice_language", "en-IN"))
                     finally:
                         del audio
                     if not isinstance(transcript, str) or not transcript.strip():
@@ -688,6 +888,9 @@ class ExternalRuntime:
                         if allowed:
                             db.execute("UPDATE call_recordings SET status='transcribed',transcript=? WHERE recording_sid=?",
                                        (transcript.strip()[:1000], recording_sid))
+                            apply_transcribed_call_reply(db, self.store, user["id"], row,
+                                                         json.loads(latest["state"]), transcript.strip()[:1000],
+                                                         datetime.now(timezone.utc))
                         else:
                             db.execute("DELETE FROM call_recordings WHERE recording_sid=?", (recording_sid,))
                         queue_remote_recording_delete(db, recording_sid)
@@ -702,19 +905,19 @@ class ExternalRuntime:
                 pine = PineLabs()
                 if job["kind"] == "hold":
                     w = get_window(s, p)
-                    if s["commitment"]["status"] != "active" or w["stake_status"] != "AUTHORIZED" or w["state"] in {"completed", "cancelled"} or time.time() > dt(w["grace_deadline"]).timestamp():
+                    if not current_commitment_window(s, w) or s["commitment"]["status"] != "active" or w["stake_status"] != "AUTHORIZED" or w["state"] in {"completed", "cancelled"} or time.time() > dt(w["grace_deadline"]).timestamp():
                         raise ProviderError("Sandbox hold blocked because the session was paused, settled or expired.")
                     result = pine.checkout(stake["reference"], stake["amount_paise"], callback_url=os.environ.get("GRITFIT_PUBLIC_URL") or None)
                 elif job["kind"] == "reconcile":
                     result = pine.by_reference(stake["reference"])
                 elif job["kind"] == "cancel":
                     w = get_window(s, p)
-                    if w["state"] not in {"completed", "cancelled"}:
+                    if stake["status"] != "AUTHORIZED" or w["state"] not in {"completed", "cancelled"}:
                         raise ProviderError("No completed session or cancellation permits release.")
                     result = pine.cancel(stake["order_id"])
                 else:
                     w = get_window(s, p)
-                    if w["recovery_state"] != "StakeForfeited" or w["stake_status"] != "CAPTURED" or time.time() <= dt(w["grace_deadline"]).timestamp() or len(w["attempts"]) < 3 or len({a["channel"] for a in w["attempts"]}) < 2:
+                    if not current_commitment_window(s, w) or s["commitment"]["status"] != "active" or stake["status"] != "AUTHORIZED" or w["recovery_state"] != "StakeForfeited" or w["stake_status"] != "CAPTURED" or time.time() <= dt(w["grace_deadline"]).timestamp() or len(w["attempts"]) < 3 or len({a["channel"] for a in w["attempts"]}) < 2:
                         raise ProviderError("Capture is blocked by recovery safeguards.")
                     result = pine.capture(stake["order_id"], stake["amount_paise"], "CAP-" + w["id"])
             else:
@@ -730,6 +933,8 @@ class ExternalRuntime:
             current = datetime.now(timezone.utc)
             # Store only receipt IDs and state, never tokens or full provider payloads.
             safe = {k: result[k] for k in ("sid", "status", "order_id", "detail") if k in result}
+            if job["kind"] in {"whatsapp", "sms"} and outcome in {"done", "uncertain"}:
+                safe["sent_at"] = current.timestamp()
             db.execute("UPDATE outbox SET status=?,result=? WHERE id=?", (outcome, json.dumps(safe), job["id"]))
             if job["kind"] == "recording_transcribe" and outcome not in {"done", "waiting_config"}:
                 db.execute("UPDATE call_recordings SET status='transcription_failed' WHERE recording_sid=? AND status<>'revoked'",
@@ -737,6 +942,9 @@ class ExternalRuntime:
                 queue_remote_recording_delete(db, p.get("recording_sid", ""), current)
             latest = db.execute("SELECT state FROM users WHERE id=?", (user["id"],)).fetchone()
             latest_state = json.loads(latest["state"])
+            if job["kind"] == "whatsapp" and outcome == "blocked":
+                queue_sms_fallback(db, self.store, job["id"], current)
+                latest_state = json.loads(db.execute("SELECT state FROM users WHERE id=?", (user["id"],)).fetchone()["state"])
             if job["kind"] == "call" and outcome == "blocked":
                 try:
                     window = get_window(latest_state, p)
@@ -745,15 +953,22 @@ class ExternalRuntime:
                 except (DomainError, KeyError, TypeError):
                     pass
             if outcome == "done" and job["kind"] in {"hold", "reconcile", "cancel", "capture"}:
-                db.execute("UPDATE external_stakes SET order_id=COALESCE(?,order_id),status=?,checkout_url=? WHERE window_id=? AND user_id=?",
-                           (result.get("order_id"), result.get("status", "CREATED" if job["kind"] == "hold" else "UNKNOWN"), result.get("redirect_url") or result.get("challenge_url"), p["window_id"], user["id"]))
+                current_stake = db.execute("SELECT status FROM external_stakes WHERE window_id=? AND user_id=?", (p["window_id"], user["id"])).fetchone()
+                current_status = _pine_status(current_stake["status"]) or "UNKNOWN"
+                status = _next_pine_status(current_status, _pine_status(result.get("status")) or current_status)
+                db.execute("UPDATE external_stakes SET order_id=COALESCE(order_id,?),status=?,checkout_url=COALESCE(?,checkout_url) WHERE window_id=? AND user_id=?",
+                           (result.get("order_id"), status, result.get("redirect_url") or result.get("challenge_url"), p["window_id"], user["id"]))
             if outcome == "uncertain" and job["kind"] in {"hold", "cancel", "capture"}:
-                db.execute("UPDATE external_stakes SET status='UNKNOWN' WHERE window_id=? AND user_id=?", (p["window_id"], user["id"]))
+                queue(db, user["id"], "uncertain-reconcile:" + job["id"], "reconcile", {"window_id": p["window_id"]})
             if job["kind"] != "recording_transcribe":
                 event(latest_state, "provider." + outcome, job["kind"] + ": " + (safe.get("detail") or "Provider request processed; see connection receipts."), current)
             self.store.save(db, user["id"], latest_state)
             if outcome == "done" and job["kind"] == "whatsapp" and result.get("sid"):
                 record_whatsapp_delivery(db, self.store, result["sid"], current)
+            if outcome == "done" and job["kind"] == "sms" and result.get("sid"):
+                pending = db.execute("SELECT 1 FROM provider_delivery_status WHERE message_id=? AND status='delivered'", (result["sid"],)).fetchone()
+                if pending:
+                    record_sms_delivery(db, self.store, job["id"], {"MessageSid": result["sid"], "MessageStatus": "delivered"}, current)
 
 
 def register_integrations(app, store, identity, load, body):
@@ -787,10 +1002,15 @@ def register_integrations(app, store, identity, load, body):
                         raise DomainError("This pilot number is already connected to another account.")
             s.update(external_opt_in=enabled, external_phone=phone if enabled else None, external_consented_at=iso(now))
             if not enabled:
-                db.execute("UPDATE outbox SET status='blocked' WHERE user_id=? AND status='pending'", (row["id"],))
+                db.execute("UPDATE outbox SET status='blocked' WHERE user_id=? "
+                           "AND status IN ('pending','waiting_config')", (row["id"],))
+                db.execute("UPDATE jobs SET status='cancelled',lease_until=NULL,updated_at=? "
+                           "WHERE user_id=? AND kind='call_retry' AND status IN ('pending','leased')",
+                           (time.time(), row["id"]))
                 db.execute("DELETE FROM voice_profiles WHERE user_id=?", (row["id"],))
                 db.execute("DELETE FROM call_media WHERE user_id=?", (row["id"],))
                 s["call_recording_consent"] = False
+                s["ai_consent"] = False
                 forget_call_recordings(db, row["id"], now)
             event(s, "integrations.consent", "External pilot sharing enabled." if enabled else "External sharing disabled and cloned profile removed.", now)
             store.save(db, row["id"], s)
@@ -817,7 +1037,7 @@ def register_integrations(app, store, identity, load, body):
             from .audio import normalize_for_gnani
             gnani = Gnani()
             source_audio, source_mime = normalize_for_gnani(sample["content"], sample["mime"])
-            transcript = gnani.transcribe(source_audio, source_mime)
+            transcript = gnani.transcribe(source_audio, source_mime, s.get("voice_language", "en-IN"))
             normalized = re.sub(r"[^a-z ]", " ", transcript.lower())
             if proof["phrase"] not in " ".join(normalized.split()):
                 raise DomainError("The ownership phrase could not be confirmed. Re-record your reason and phrase, then try again.")
@@ -925,6 +1145,8 @@ def register_integrations(app, store, identity, load, body):
                         db.execute("DELETE FROM provider_delivery_status WHERE user_id IS NULL AND received_at<?", (time.time()-86400,))
                     if delivery_status in {"delivered", "read"}:
                         record_whatsapp_delivery(db, store, message_id, datetime.now(timezone.utc))
+                    elif delivery_status == "failed":
+                        queue_sms_fallback(db, store, message_id, datetime.now(timezone.utc))
         return {"ok": True}
 
     @app.post("/webhooks/twilio")
@@ -955,6 +1177,20 @@ def register_integrations(app, store, identity, load, body):
             raise HTTPException(401, "Invalid recording callback signature.")
         try:
             return process_twilio_recording(store, request.query_params.get("job_id", ""), form)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+
+    @app.post("/webhooks/twilio/sms")
+    async def inbound_twilio_sms(request: Request):
+        form_values = parse_qs((await request.body()).decode(errors="replace"), keep_blank_values=True)
+        form = {key: values[-1] for key, values in form_values.items()}
+        public = os.environ.get("GRITFIT_PUBLIC_URL", "").rstrip("/")
+        callback_url = public + "/webhooks/twilio/sms" + ("?" + request.url.query if request.url.query else "")
+        if not public or not Twilio.valid_signature(callback_url, form_values,
+                request.headers.get("x-twilio-signature"), os.environ.get("TWILIO_AUTH_TOKEN", "")):
+            raise HTTPException(401, "Invalid SMS callback signature.")
+        try:
+            return process_sms_status(store, request.query_params.get("job_id", ""), form)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from None
 
