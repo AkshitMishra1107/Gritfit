@@ -1,0 +1,11 @@
+{
+  "name": "gritfit",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "python run.py",
+    "check": "node --check web/app.js",
+    "test": "python -m unittest discover -s tests -v"
+  }
+}

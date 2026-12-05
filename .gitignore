@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+.env.*
+!.env.example
+data/
+node_modules/
+.pytest_cache/
+coverage/
+test-results/
+.superpowers/
+*.log
+.DS_Store
+*.sqlite*
+
