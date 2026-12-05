@@ -18,7 +18,7 @@ This maps the supplied **Gritfit — Build Guide (from scratch).docx** to the re
 | §8.6: evidence hierarchy and partner QR/attendance | Activity explains self-report versus timer/Android/signed-partner evidence; signed `/webhooks/gym`; tests cover window/consent/replay guards | Partner implementation for attendance/QR; proprietary Cult.fit/YourHour access and iOS entitlements are unavailable/V2 boundaries |
 | §9: repeatable end-to-end scenario | Isolated demo studio; `scripts/verify_demo.py` checks the running HTTP app through miss, partial data, escalation, recommit, completion and export | Provider-connected replay remains deferred until sandbox accounts are configured |
 | §10: failure safety, quiet hours, caps, SMS fallback, disputes, export and deletion | Guarded outbox, Twilio SMS fallback with signed delivery receipts, immutable-ID admin allowlist, dispute resolution, retention cleanup; privacy/provider tests | Provider availability and remote deletion completion; public deployment operations |
-| §§11–12: iterative checkpoints, tests, operating decisions and handoff | `CHECKPOINTS.md`, `BUILD_PLAN.md`, `DEMO_SCRIPT.md`, `HOSTING.md`, implementation plan, GitHub Actions and draft PR | Render sign-in/repository authorization to create the alternative hosted service; final production operating decisions are outside the free demo |
+| §§11–12: iterative checkpoints, tests, operating decisions and handoff | `CHECKPOINTS.md`, `BUILD_PLAN.md`, `DEMO_SCRIPT.md`, `HOSTING.md`, implementation plan, GitHub Actions and draft PR | Render's owner-only card verification blocks the otherwise configured Free service; final production operating decisions are outside the free demo |
 
 ## Decisions embodied in this build
 

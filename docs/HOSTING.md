@@ -32,4 +32,6 @@ Run locally with the database in `data/`, or use Docker Compose's named volume. 
 
 ## Current setup boundary
 
-Configuration is committed without host tokens or provider keys. Creating a Render service still requires the repository owner to sign in and authorize the GitHub repository. Live provider callbacks, external recipient delivery and Android permission flows remain the explicitly deferred account/device connectivity work.
+Configuration is committed without host tokens or provider keys. The Render account is signed in, and the public GitHub repository, feature branch, Python start command, health check, disabled providers and **$0/month Free** plan have been selected. Clicking Deploy opened an **Add Card** verification dialog even with Free selected. It states that Render will make a temporary **$1 USD authorization**. No card was entered and no service deployment was completed. That billing-verification step must be handled by the account owner before deployment can continue; it is not an app-code failure.
+
+Live provider callbacks, external recipient delivery and Android permission flows remain the explicitly deferred account/device connectivity work.

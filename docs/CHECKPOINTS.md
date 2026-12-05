@@ -31,3 +31,5 @@ At `94b3431`, the complete local suite passed **173 tests with no skips**, JavaS
 At `1d13ad8`, [workflow run `47520566237`](https://github.com/AkshitMishra1107/Gritfit/actions/runs/47520566237) passed both **app** and **android**. All **173 Python tests ran with no skips**, the HTTP demo passed, and the JavaScript/Python checks passed. Android debug APK assembly, JVM unit tests and the `gritfit-android-debug` artifact upload all succeeded. Vercel reported deployment success for this revision. No provider connectivity was tested.
 
 Local cleanup removed 29 Python bytecode-cache files and the isolated smoke-test database. Source, documentation, review notes, the original guide, Git history, private environment settings and personal app data were preserved.
+
+Render setup reached the signed-in deployment form with the Free plan selected and the public feature branch configured. Render required card verification (a stated temporary $1 authorization) before creating the service. No card details were entered. Fourteen compiled Android review-cache files were also removed after verification.
