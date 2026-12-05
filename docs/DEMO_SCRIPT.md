@@ -2,6 +2,8 @@
 
 **Length:** about 3 minutes. **Setup:** run the app with `start.ps1` or `python run.py`, then open `http://127.0.0.1:8000`.
 
+For a remote audience without a card or cloud account, run `share-demo.ps1` and share the printed HTTPS link. It runs the same app in temporary test storage. Keep the laptop awake and the sharing command running; Ctrl+C ends the link and removes its temporary data.
+
 ## Walkthrough
 
 1. **Open the demo.** On the sign-in screen, choose **Open demo**. Explain that the demo is isolated and uses a deterministic clock, so scenarios can be replayed without making a call or payment.

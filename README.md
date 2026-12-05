@@ -54,7 +54,7 @@ Use **Open demo** on the sign-in screen. It opens a disposable demo account with
 
 For a short presentation script, see [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md). Use a personal account instead when showing local signup, creating a commitment, recording a voice reason, exporting data, or deleting the account.
 
-For a free hosted presentation, [docs/HOSTING.md](docs/HOSTING.md) provides a Render Blueprint and Vercel setup. Free cloud previews use temporary storage and are intended for demonstrations; use the persistent local app for records you want to keep. The current Vercel preview requires Vercel sign-in because deployment protection is enabled.
+To show the running app through a temporary public link without a card, run `.\share-demo.ps1` on Windows, or `python scripts/share_demo.py` with `cloudflared` installed. It uses a separate test database and prints a shareable HTTPS link. Keep the laptop awake and command running during the demonstration. See [docs/HOSTING.md](docs/HOSTING.md). The Vercel preview remains optional and requires Vercel sign-in; Render is not being used because the owner declined its card-verification step.
 
 ## Android companion
 

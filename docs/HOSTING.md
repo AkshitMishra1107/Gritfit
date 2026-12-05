@@ -1,6 +1,22 @@
 # Free hosting and presentation
 
-The local app is the persistent free default. Hosting configuration is included for Render and Vercel. Keep provider effects disabled for a presentation. Do not enter important personal data into a temporary preview.
+The local app is the persistent free default. Use the temporary sharing command below for a public presentation without a card or cloud account. Render and Vercel configurations remain optional. Keep provider effects disabled for a presentation. Do not enter important personal data into a temporary preview.
+
+## Share the live app without a card
+
+On Windows, run this from the project folder:
+
+```powershell
+.\share-demo.ps1
+```
+
+If the Python dependencies are already installed, `python scripts/share_demo.py` also works. On macOS/Linux, first install `cloudflared` from [Cloudflare's downloads guide](https://developers.cloudflare.com/tunnel/downloads/), then run the same Python command.
+
+The command starts the actual Gritfit backend and web app against a separate temporary SQLite database, disables external effects, strips inherited provider/admin/tunnel credentials, and opens a [Cloudflare Quick Tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/). No Cloudflare sign-in or domain is needed. On Windows x64, a missing tunnel helper is downloaded from the official Cloudflare GitHub release into temporary storage and checked against the release's SHA-256 digest before it runs.
+
+Share the printed `https://…trycloudflare.com` link. Visitors can choose **Explore the live demo**. The normal personal database and private `.env` are not loaded by the shared instance. Anyone with the link can reach this temporary test app, so use sample data. Keep the laptop awake and the command running during the presentation. Ctrl+C stops the tunnel and server and removes the temporary database and downloaded helper. `--duration 3600` can automatically stop sharing after one hour.
+
+Verify a generated link with `python scripts/verify_demo.py https://YOUR-LINK.trycloudflare.com`. The public health, assets, demo recovery and export flow was verified successfully from the card-free tunnel. A Quick Tunnel is a temporary presentation link, not permanent cloud hosting; restarting the sharing command creates a new link.
 
 ## Render alternative
 
@@ -32,6 +48,6 @@ Run locally with the database in `data/`, or use Docker Compose's named volume. 
 
 ## Current setup boundary
 
-Configuration is committed without host tokens or provider keys. The Render account is signed in, and the public GitHub repository, feature branch, Python start command, health check, disabled providers and **$0/month Free** plan have been selected. Clicking Deploy opened an **Add Card** verification dialog even with Free selected. It states that Render will make a temporary **$1 USD authorization**. No card was entered and no service deployment was completed. That billing-verification step must be handled by the account owner before deployment can continue; it is not an app-code failure.
+Configuration is committed without host tokens or provider keys. Render requested card verification even with **$0/month Free** selected. The owner declined to add a card, so that setup is cancelled and no Render service is required for this delivery. No card details were entered. Use the verified card-free sharing command for live demonstrations, or run the persistent local app for personal use.
 
 Live provider callbacks, external recipient delivery and Android permission flows remain the explicitly deferred account/device connectivity work.
