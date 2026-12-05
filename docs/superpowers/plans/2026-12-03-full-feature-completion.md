@@ -92,16 +92,18 @@
 
 **Files:** `backend/app.py`, `backend/store.py`, `backend/integrations.py`, `web/app.js`, `web/style.css`, `tests/test_api.py`, new `tests/test_privacy.py`
 
-- [ ] Add admin authorization without exposing provider secrets or unrestricted user audio, and provide a read-only agent-run/event review screen.
-- [ ] Add a user dispute/cancel path and a self-report vs verified-signal explanation.
-- [ ] Add configurable voice/call retention and ensure revocation, export, and deletion handle every new record and queued job.
-- [ ] Add tests for role boundaries, dispute lifecycle, retention, consent revocation, export, and deletion; run focused and existing tests; commit the task.
+- [x] Add admin authorization without exposing provider secrets or unrestricted user audio, and provide a read-only agent-run/event review screen.
+- [x] Add a user dispute/cancel path and a self-report vs verified-signal explanation.
+- [x] Add configurable voice/call retention and ensure revocation, export, and deletion handle every new record and queued job.
+- [x] Add tests for role boundaries, dispute lifecycle, retention, consent revocation, export, and deletion; run focused and existing tests; commit the task.
 
 ### Task 6: Final documentation, demo and checkpoint
 
 **Files:** `README.md`, `PRODUCT.md`, `docs/BUILD_PLAN.md`, `docs/CHECKPOINTS.md`, `docs/DEMO_SCRIPT.md`, `.env.example`
 
-- [ ] Update the feature matrix to separate implemented code paths from account/permission-dependent live connectivity.
-- [ ] Document every environment variable, provider enablement, local demo, partner webhook contract, privacy boundary, and remaining vendor approval.
-- [ ] Run the repository's documented verification commands and inspect the full diff.
-- [ ] Commit and push the verified checkpoint to the existing GitHub branch and confirm remote CI status.
+- [x] Update the feature matrix to separate implemented code paths from account/permission-dependent live connectivity.
+- [x] Document every environment variable, provider enablement, local demo, partner webhook contract, privacy boundary, and remaining vendor approval.
+- [x] Run the repository's documented verification commands and inspect the full diff.
+- [x] Commit and push the verified checkpoint to the existing GitHub branch and confirm remote CI status.
+
+Completion evidence: feature commit `94b3431`, final audio CI commit `1d13ad8`, 173 local and remote tests with no skips, live HTTP demo, browser cancellation, Android APK/JVM checks and artifact upload. GitHub run `47520566237` is green. Provider account connectivity remains deferred by the owner; the Render alternative still needs owner sign-in/repository authorization. See `docs/DELIVERY_STATUS.md`, `docs/HOSTING.md`, and `docs/CHECKPOINTS.md` for the complete boundary and operating guide.

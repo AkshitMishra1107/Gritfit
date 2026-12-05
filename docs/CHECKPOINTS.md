@@ -16,9 +16,18 @@ Work is on `build/free-local-app`, with changes proposed in [draft pull request 
 | Payment and messaging callbacks | `06e684e` | Pine Labs signed UAT webhooks and reconciliation; WhatsApp inbound self-report/template flow. |
 | Callback test correction | `5e32b42` | Preserve gym window correlation in the device receipt test. |
 | Consented call recording | `e76e40d` | Signed recording callbacks, bounded recording retrieval, Gnani transcription, retention and retry/fallback handling. |
+| Free preview hosting | `68d87e0` | Vercel writable-storage startup fix, explicit FastAPI configuration, Free Render Blueprint and deployment import tests. |
+| Feature completion | `94b3431` | Privacy/admin controls, disputes and cancellation, approved lifecycle messages, SMS fallback, transcript-driven recovery, reconciliation, policies and full delivery map. |
+| Complete audio verification | `1d13ad8` | Install FFmpeg in GitHub Actions so browser-audio conversion tests also run remotely. |
 
 Each pushed checkpoint is independently recoverable from the branch history. The handoff checkpoint passed the GitHub push and pull-request workflows: 99 Python tests, JavaScript syntax and Python compile checks, Android APK build, and Android unit tests. Both runs produced the `gritfit-android-debug` artifact. The green runs used branch revision `bee7634` with the SDK setup correction from `a0fbd63`; provider accounts were not connected.
 
 The emailed Android failures were caused by missing SDK command-line tools at `c843d5d`, followed by the retired SDK `tools` package being requested at `b9bc187`. The first fix added Android SDK setup; `a0fbd63` limited that setup to `platform-tools`. The corrected workflow passed on `a0fbd63`, `bee7634`, and current checkpoint `e76e40d`.
 
 At `e76e40d`, GitHub Actions run `46963710879` passed both `app` and `android`, and the Vercel status reported `Deployment has completed`. Push and pull-request runs `46963695880` and `46963710879` both passed app and Android checks. Download `gritfit-android-debug` from the successful Android workflow for the installable debug APK. Provider accounts were not connected; green CI confirms build/test/deployment steps, not live vendor connectivity.
+
+At `94b3431`, the complete local suite passed **173 tests with no skips**, JavaScript syntax and Python compilation passed, the running HTTP demo completed the recovery/export scenario, and the browser showed the correct cancelled-plan result. GitHub app jobs in runs `47520359371` and `47520364435` also passed all 173 cases (two FFmpeg-dependent cases were skipped until `1d13ad8` supplied that dependency), including the real HTTP demo check. The Vercel preview deployment completed, but unauthenticated preview requests redirected to Vercel sign-in. Render configuration is ready; creating the service still requires the owner's Render sign-in and repository authorization. See [HOSTING.md](HOSTING.md).
+
+At `1d13ad8`, [workflow run `47520566237`](https://github.com/AkshitMishra1107/Gritfit/actions/runs/47520566237) passed both **app** and **android**. All **173 Python tests ran with no skips**, the HTTP demo passed, and the JavaScript/Python checks passed. Android debug APK assembly, JVM unit tests and the `gritfit-android-debug` artifact upload all succeeded. Vercel reported deployment success for this revision. No provider connectivity was tested.
+
+Local cleanup removed 29 Python bytecode-cache files and the isolated smoke-test database. Source, documentation, review notes, the original guide, Git history, private environment settings and personal app data were preserved.
