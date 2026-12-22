@@ -6,6 +6,17 @@ Character sketches demonstrate motion states only; they do not replace the three
 
 ## Review findings to carry into the build specification
 
+### App-wide transitions requested by the owner
+
+- Page changes: brief fade with a small directional move; target roughly 180–240 ms, validated on Android 9 hardware.
+- Bottom sheets: restrained slide/fade for missed reasons, rest choices and confirmations; dismissal preserves the user's context.
+- Calendar: shallow U-path, gentle entry from above, swipe and centre snap; no steep tilt or excessive bounce.
+- Navigation: selected pill/colour transition, visible active state and subtle press feedback.
+- Cards and charts: small action feedback and meaningful result transitions, never decorative fake data or blocking delays.
+- Coach: brief greeting, restrained idle, listening/processing/speaking states and gentle rest; no repeated unsolicited audio at every navigation.
+- Honour device reduced-motion settings and the app setting. Keep actions available immediately and avoid continuous expensive effects.
+- The prototype includes a page fade/move, date entry, button feedback, theme changes and schematic character motion. Final native transitions and finished character animation remain implementation work after design approval.
+
 - Start/end visual comparison requires keeping the start capture temporarily until the final assessment, or retaining only explicitly agreed non-image features. Deleting each photo immediately after its individual analysis prevents a later raw-image comparison. The owner must choose the temporary lifecycle before implementation.
 - Evidence-uncertain, protected rest, monitoring unavailable and actual miss are separate states. Unknown evidence or missing telemetry never proves dishonesty or automatically establishes a payment claim.
 - Goal closure follows Active agreement → Closure requested → Awaiting friend acknowledgement → Confirmed closed. A real recipient acknowledgement is required; the owner cannot simply approve on their behalf.
