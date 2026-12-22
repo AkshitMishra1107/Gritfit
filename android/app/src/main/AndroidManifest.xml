@@ -8,6 +8,7 @@
     <queries>
         <package android:name="com.google.android.apps.healthdata"/>
         <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
+        <intent><action android:name="android.provider.MediaStore.RECORD_SOUND"/></intent>
     </queries>
     <application android:label="Gritfit" android:icon="@mipmap/ic_launcher" android:theme="@style/GritfitTheme" android:allowBackup="false" android:networkSecurityConfig="@xml/network_security_config" android:supportsRtl="true">
         <activity android:name=".FullAppActivity" android:exported="true" android:launchMode="singleTop" android:windowSoftInputMode="adjustResize">

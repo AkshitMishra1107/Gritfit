@@ -312,7 +312,7 @@ class FullAppActivity : ComponentActivity() {
                     check(saveRequest == null) { "Finish the previous export first." }
                     require(request.getString("mime") == "application/json") { "Only Gritfit JSON exports are supported." }
                     val filename = request.getString("filename")
-                    require(filename.matches(Regex("[A-Za-z0-9_.-]{1,100}\.json"))) { "Invalid export filename." }
+                    require(ServerPolicy.exportFilename(filename)) { "Invalid export filename." }
                     val bytes = request.getString("text").toByteArray(Charsets.UTF_8)
                     require(bytes.size <= 8_388_608) { "The export exceeds the phone's 8 MB limit." }
                     saveRequest = SaveRequest(id,reply,bytes)

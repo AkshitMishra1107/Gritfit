@@ -6,13 +6,15 @@ import java.net.URI
 
 class GritfitApi(private val secrets: DeviceSecrets) {
     fun request(path: String, payload: JSONObject? = null): JSONObject {
-        val base = URI(ServerPolicy.normalize(secrets.baseUrl(), BuildConfig.DEBUG))
+        val (server, token) = secrets.credentials()
+        require(token.isNotEmpty()) { "Connect this phone to Gritfit before syncing." }
+        val base = URI(ServerPolicy.normalize(server, BuildConfig.DEBUG))
         require(path.startsWith("/api/device/") && !path.contains("..") && !path.startsWith("//")) { "Invalid device endpoint." }
         val connection = base.resolve(path).toURL().openConnection() as HttpURLConnection
         return try {
             connection.connectTimeout = 10000; connection.readTimeout = 15000
             connection.instanceFollowRedirects = false
-            connection.setRequestProperty("Authorization", "Bearer ${secrets.token()}")
+            connection.setRequestProperty("Authorization", "Bearer $token")
             if (payload != null) {
                 connection.requestMethod = "POST"; connection.doOutput = true
                 connection.setRequestProperty("Content-Type", "application/json")

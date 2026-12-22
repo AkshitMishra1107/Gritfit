@@ -5,6 +5,8 @@ import java.util.Locale
 
 /** One explicit server origin; pairing credentials never follow redirects or cross origins. */
 object ServerPolicy {
+    fun exportFilename(value: String): Boolean = value.matches(Regex("[A-Za-z0-9_.-]{1,100}[.]json"))
+
     fun normalize(value: String, debug: Boolean): String {
         val uri = try { URI(value.trim()) } catch (_: Exception) { throw IllegalArgumentException("Enter a valid server address.") }
         val scheme = uri.scheme?.lowercase(Locale.ROOT)

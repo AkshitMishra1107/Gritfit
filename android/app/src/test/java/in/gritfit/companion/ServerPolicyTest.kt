@@ -4,6 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ServerPolicyTest {
+    @Test fun exportsUseOnlyShortJsonFilenames() {
+        assertTrue(ServerPolicy.exportFilename("gritfit-export.json"))
+        assertTrue(ServerPolicy.exportFilename("gritfit-recovery-code.json"))
+        listOf("../private.json", "folder/private.json", "file\\name.json", "exportXjson", "export.txt", ".json", "x".repeat(101) + ".json").forEach {
+            assertFalse(it, ServerPolicy.exportFilename(it))
+        }
+    }
     private fun rejects(value: String, debug: Boolean = false) {
         assertThrows(IllegalArgumentException::class.java) { ServerPolicy.normalize(value,debug) }
     }
