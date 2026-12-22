@@ -5,6 +5,7 @@ Planning snapshots are preserved separately from unfinished application code. Ch
 | Iteration | Snapshot | Status |
 | --- | --- | --- |
 | 001 | [Product flow and UI plan](iteration-001-product-flow.md) | Historical baseline; later decisions supersede conflicts |
-| 002 | [Coach, voice and temporary camera evidence](iteration-002-coach-voice-evidence.md) | Latest planning choices; character selection and AI/channel feasibility remain open |
+| 002 | [Coach, voice and temporary camera evidence](iteration-002-coach-voice-evidence.md) | Voice/evidence baseline and three character concepts |
+| 003 | [Complete screen and motion redesign](iteration-003-screen-and-motion-plan.md) | Latest screen plan; includes animated coach and friend-confirmed agreement closure; technical constraints remain explicit |
 
 For iteration 002, the compulsory timer and persistent photo history from older proposals are removed. The latest requirements are camera-only, activity-aware AI photo assessment, temporary processing, English tap-to-talk, selectable male/female app voices with warm/energetic delivery, dark mode and a choice of three original coach characters.
