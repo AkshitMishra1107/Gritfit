@@ -14,6 +14,7 @@ from backend.domain import act, seed_demo
 from backend.integrations import ExternalRuntime, queue
 
 
+@patch.dict(os.environ, {"GRITFIT_FREE_ONLY": "false"})
 class ExternalConnections(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.app=create_app(Path(self.tmp.name)/'db.sqlite');self.client=TestClient(self.app)
@@ -116,7 +117,7 @@ class ExternalConnections(unittest.TestCase):
             {'id':'recovery','direction':'outbound','created_at':consented,'external_eligible':True,
              'window_id':state['windows'][0]['id']},
         ]
-        with patch.dict(os.environ,{'GRITFIT_ENABLE_EXTERNAL':'true'}),self.app.state.store.connect() as db:
+        with patch.dict(os.environ,{"GRITFIT_FREE_ONLY": "false", 'GRITFIT_ENABLE_EXTERNAL':'true'}),self.app.state.store.connect() as db:
             db.execute('INSERT INTO users VALUES (?, NULL, NULL, ?, 0, 0)',('delivery-test',json.dumps(state)))
             from backend.integrations import enqueue
             enqueue(db,'delivery-test',state)
@@ -129,6 +130,7 @@ class ExternalConnections(unittest.TestCase):
         state=seed_demo();state['demo']=False;state['external_opt_in']=True
         state['external_consented_at']=(now-timedelta(minutes=2)).isoformat()
         window=state['windows'][0];window['state']='missed';window['recovery_state']='SoftNudge'
+        window.update(opens_at=(now-timedelta(hours=1)).isoformat(), closes_at=(now-timedelta(minutes=40)).isoformat(), grace_deadline=(now+timedelta(hours=23)).isoformat())
         state['messages']=[{'id':'recovery','direction':'outbound','external_eligible':True,
                             'window_id':window['id'],'created_at':now.isoformat()}]
         user_id='whatsapp-delivery-test';message_id='wamid.test-delivered'
@@ -158,7 +160,7 @@ class ExternalConnections(unittest.TestCase):
         with self.app.state.store.connect() as db:
             db.execute('INSERT INTO users VALUES (?, NULL, NULL, ?, ?, 0)',('accepted-test',json.dumps(state),0))
             queue(db,'accepted-test','wa:recovery','whatsapp',{'message_id':'recovery'})
-        with patch.dict(os.environ,{'GRITFIT_ENABLE_EXTERNAL':'true','GRITFIT_TEST_PHONE':'+911111111111'}),patch('backend.integrations.WhatsApp',AcceptedOnly):
+        with patch.dict(os.environ,{"GRITFIT_FREE_ONLY": "false", 'GRITFIT_ENABLE_EXTERNAL':'true','GRITFIT_TEST_PHONE':'+911111111111'}),patch('backend.integrations.WhatsApp',AcceptedOnly):
             ExternalRuntime(self.app.state.store).process_one()
         with self.app.state.store.connect() as db:
             saved=json.loads(db.execute('SELECT state FROM users WHERE id=?',('accepted-test',)).fetchone()['state'])
@@ -168,6 +170,7 @@ class ExternalConnections(unittest.TestCase):
         now=datetime.now(timezone.utc)
         state=seed_demo();state['demo']=False;state['external_opt_in']=True;state['external_consented_at']=state['clock']
         window=state['windows'][0];window['state']='missed';window['recovery_state']='SoftNudge'
+        window.update(opens_at=(now-timedelta(hours=1)).isoformat(), closes_at=(now-timedelta(minutes=40)).isoformat(), grace_deadline=(now+timedelta(hours=23)).isoformat())
         user_id='twilio-delivery-test';job_id='call-job';sid='CA' + '1' * 32
         with self.app.state.store.connect() as db:
             db.execute('INSERT INTO users VALUES (?, NULL, NULL, ?, ?, 0)',(user_id,json.dumps(state),0))
@@ -233,7 +236,7 @@ class ExternalConnections(unittest.TestCase):
             queue(db,user_id,'hold-test','hold',{'window_id':window_id})
         class ForbiddenProvider:
             def checkout(self,*args,**kwargs):raise AssertionError('A paused plan must never create a provider hold')
-        with patch.dict(os.environ,{'GRITFIT_ENABLE_EXTERNAL':'true'}),patch('backend.integrations.PineLabs',ForbiddenProvider):
+        with patch.dict(os.environ,{"GRITFIT_FREE_ONLY": "false", 'GRITFIT_ENABLE_EXTERNAL':'true'}),patch('backend.integrations.PineLabs',ForbiddenProvider):
             ExternalRuntime(self.app.state.store).process_one()
         with self.app.state.store.connect() as db:
             self.assertEqual(db.execute("SELECT status FROM outbox WHERE id='hold-test'").fetchone()[0],'blocked')

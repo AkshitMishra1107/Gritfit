@@ -5,7 +5,8 @@ import os
 from pathlib import Path
 from datetime import datetime, timezone
 from unittest.mock import patch
-from backend.agent import GuardedTools, model_reply, process_agent_event
+from backend.agent import GuardedTools, model_reply, process_agent_event, tool_schema, audit_tool
+from backend.providers import ProviderError
 from backend.domain import DomainError, empty_state, event, seed_demo
 from backend.store import Store
 
@@ -34,13 +35,64 @@ class ToolAuthority(unittest.TestCase):
     def test_claude_requires_separate_ai_consent(self):
         self.s["external_opt_in"] = True
         env = {"ANTHROPIC_API_KEY": "private-test", "ANTHROPIC_MODEL": "model-test",
-               "GRITFIT_ENABLE_EXTERNAL": "true"}
+               "GRITFIT_ENABLE_EXTERNAL": "true", "GRITFIT_FREE_ONLY": "false"}
         with patch.dict(os.environ, env), patch("backend.agent.Claude.run", return_value="A safe response.") as run:
             self.assertIsNone(model_reply(self.s, self.now, "Help me."))
             run.assert_not_called()
             self.s["ai_consent"] = True
             self.assertEqual(model_reply(self.s, self.now, "Help me."), "A safe response.")
             run.assert_called_once()
+
+    def test_free_default_blocks_paid_ai_even_with_credentials_and_consent(self):
+        self.s.update(external_opt_in=True, ai_consent=True)
+        env = {"ANTHROPIC_API_KEY": "private-test", "ANTHROPIC_MODEL": "model-test",
+               "GRITFIT_ENABLE_EXTERNAL": "true"}
+        with patch.dict(os.environ, env, clear=True), patch("backend.agent.Claude.run") as paid:
+            self.assertIsNone(model_reply(self.s, self.now, "Help me."))
+            paid.assert_not_called()
+
+    def test_local_ai_failure_never_falls_back_to_paid_ai(self):
+        self.s.update(external_opt_in=True, ai_consent=True)
+        env = {"OLLAMA_MODEL": "local-model", "ANTHROPIC_API_KEY": "private-test",
+               "ANTHROPIC_MODEL": "model-test", "GRITFIT_ENABLE_EXTERNAL": "true"}
+        with patch.dict(os.environ, env, clear=True), patch("backend.agent.Ollama.reply", side_effect=ProviderError("Offline")), patch("backend.agent.Claude.run") as paid:
+            self.assertIsNone(model_reply(self.s, self.now, "Help me."))
+            paid.assert_not_called()
+        self.assertEqual(self.s["agent_runs"][-1]["action"], "safe_text_fallback")
+
+    def test_free_tool_schema_and_executor_disable_paid_delivery(self):
+        with patch.dict(os.environ, {"GRITFIT_FREE_ONLY": "true"}):
+            names = {tool["name"] for tool in tool_schema()}
+            self.assertNotIn("send_whatsapp", names)
+            self.assertNotIn("start_voice_call", names)
+            for name in ("send_whatsapp", "start_voice_call"):
+                with self.assertRaisesRegex(DomainError, "Paid provider tools are disabled"):
+                    self.tools.execute(name, {"window_id": self.s["windows"][0]["id"]})
+
+    def test_model_audit_keeps_bounded_tool_arguments_and_results(self):
+        def run(system, history, schema, execute):
+            execute("save_in_app_message", {"text": "Remember your reason."})
+            return "Your next step is waiting."
+        self.s.update(external_opt_in=True, ai_consent=True)
+        env = {"GRITFIT_FREE_ONLY": "false", "GRITFIT_ENABLE_EXTERNAL": "true",
+               "ANTHROPIC_API_KEY": "private-test", "ANTHROPIC_MODEL": "model-test"}
+        with patch.dict(os.environ, env, clear=True), patch("backend.agent.Claude.run", side_effect=run):
+            model_reply(self.s, self.now, "Help me.")
+        audit = self.s["agent_runs"][-1]
+        tool = next(item for item in audit["tool_results"] if item["name"] == "save_in_app_message")
+        self.assertEqual(tool["arguments"], {"text": "Remember your reason."})
+        self.assertEqual(tool["result"]["status"], "saved_in_app")
+        self.assertEqual(audit["input_snapshot"]["message"], "Help me.")
+        self.assertEqual(audit["result_summary"], "Your next step is waiting.")
+        self.assertNotIn("private-test", json.dumps(audit))
+
+    def test_audit_redacts_sensitive_fields_and_bounds_strings(self):
+        audit = audit_tool("test", {"phone": "private-number", "nested": {"api_token": "secret-value"}, "text": "a" * 5000},
+                           result={"status": "ok", "audio_bytes": "private-audio"})
+        self.assertNotIn("secret-value", json.dumps(audit))
+        self.assertNotIn("private-number", json.dumps(audit))
+        self.assertNotIn("private-audio", json.dumps(audit))
+        self.assertEqual(len(audit["arguments"]["text"]), 1000)
 
     def test_model_message_tool_is_explicitly_in_app_only(self):
         result=self.tools.execute('save_in_app_message',{'text':'A small step is enough.'})

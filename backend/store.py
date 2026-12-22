@@ -1,20 +1,20 @@
 """SQLite transactions keep decisions, account state and the ledger together."""
 import json
-import sqlite3
 import time
 from contextlib import contextmanager
 from pathlib import Path
 from .integrations import SCHEMA, enqueue
 from .jobs import schedule_state_jobs
+from .storage_security import EncryptedDatabase
 
 
 class Store:
     def __init__(self, path):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.storage = EncryptedDatabase(self.path)
         with self.connect() as db:
             db.executescript("""
-                PRAGMA journal_mode=WAL;
                 CREATE TABLE IF NOT EXISTS users (
                     id TEXT PRIMARY KEY, email TEXT UNIQUE, password_hash TEXT,
                     state TEXT NOT NULL, created_at REAL NOT NULL, demo INTEGER NOT NULL DEFAULT 0
@@ -71,18 +71,8 @@ class Store:
 
     @contextmanager
     def connect(self):
-        db = sqlite3.connect(self.path, timeout=15)
-        db.row_factory = sqlite3.Row
-        db.execute("PRAGMA foreign_keys=ON")
-        try:
-            db.execute("BEGIN IMMEDIATE")
+        with self.storage.connect() as db:
             yield db
-            db.commit()
-        except Exception:
-            db.rollback()
-            raise
-        finally:
-            db.close()
 
     def save(self, db, user_id, state):
         db.execute("UPDATE users SET state=? WHERE id=?", (json.dumps(state), user_id))

@@ -3,6 +3,7 @@ import json
 import os
 from zoneinfo import ZoneInfo
 from datetime import timedelta
+from .config import free_only
 from .domain import DomainError, act, decision, dt, get_window, message, uid
 from .providers import Claude, Ollama, ProviderError
 
@@ -14,12 +15,44 @@ Give a short helpful reply, reflecting the next available step. Tool errors are 
 """
 
 
+def _audit_value(value, depth=0):
+    """Bound local audit records and omit credential/contact/audio payloads."""
+    if depth > 4:
+        return "[bounded]"
+    if isinstance(value, dict):
+        return {str(key)[:80]: ("[redacted]" if any(part in str(key).lower() for part in (
+            "secret", "password", "token", "phone", "authorization", "embedding", "audio", "recording", "transcript"))
+            else _audit_value(item, depth + 1)) for key, item in list(value.items())[:24]}
+    if isinstance(value, (list, tuple)):
+        return [_audit_value(item, depth + 1) for item in value[:8]]
+    if isinstance(value, str):
+        return value[:1000]
+    if value is None or type(value) in {bool, int, float}:
+        return value
+    return "[unsupported]"
+
+
+def audit_tool(name, args, result=None, error=None):
+    return {"name": str(name)[:80], "arguments": _audit_value(args),
+            "status": "rejected_by_backend_guard" if error else str((result or {}).get("status", "ok"))[:80],
+            "result": {"error": str(error)[:280]} if error else _audit_value(result)}
+
+
 class GuardedTools:
-    def __init__(self, state, now, intentions=None):
-        self.state, self.now, self.intentions = state, now, intentions
+    def __init__(self, state, now, intentions=None, trace=None):
+        self.state, self.now, self.intentions, self.trace = state, now, intentions, trace
 
     def execute(self, name, args):
-        result = self._execute(name, args)
+        try:
+            if not isinstance(args, dict):
+                raise DomainError("Tool arguments must be an object.")
+            result = self._execute(name, args)
+        except DomainError as exc:
+            if self.trace is not None and len(self.trace) < 24:
+                self.trace.append(audit_tool(name, args, error=exc))
+            raise
+        if self.trace is not None and len(self.trace) < 24:
+            self.trace.append(audit_tool(name, args, result=result))
         if self.intentions is not None and name in {"save_in_app_message", "capture_stake", "start_voice_call", "send_whatsapp"}:
             self.intentions.append((name, dict(args)))
         return result
@@ -45,6 +78,8 @@ class GuardedTools:
             message(s, text, now)
             decision(s, "agent.tool", "Supportive reply saved in the in-app coach; no external delivery was requested.", "save_in_app_message", now)
             return {"status": "saved_in_app", "external_delivery": "not_requested"}
+        if free_only() and name in {"send_whatsapp", "start_voice_call"}:
+            raise DomainError("Free mode uses in-app messages and Android reminders. Paid provider tools are disabled.")
         w = get_window(s, args)
         if name == "send_whatsapp":
             from .integrations import outbound_message_allowed
@@ -104,24 +139,35 @@ def tool_schema():
         "save_in_app_message": ("Save a supportive message in the in-app coach. Does not contact an external service.", {"text": {"type": "string"}}),
         "schedule_window": ("Read a pending session from the person's chosen schedule. Never invent arbitrary session times.", {"window_id": {"type": "string"}}),
     }
-    return [{"name": name, "description": description, "input_schema": {"type": "object", "properties": fields, "required": list(fields), "additionalProperties": False}} for name, (description, fields) in definitions.items()]
+    return [{"name": name, "description": description, "input_schema": {"type": "object", "properties": fields, "required": list(fields), "additionalProperties": False}}
+            for name, (description, fields) in definitions.items()
+            if not (free_only() and name in {"send_whatsapp", "start_voice_call"})]
 
 
 def model_reply(s, now, text, intentions=None):
-    tools = GuardedTools(s, now, intentions)
+    trace = []
+    tools = GuardedTools(s, now, intentions, trace)
     snapshot = json.dumps(tools.execute("get_state", {}))
     history = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": "State: " + snapshot + "\nMessage: " + text}]
+
+    def record(rule, action, output=""):
+        decision(s, "message.received", rule, action, now)
+        s["agent_runs"][-1].update(
+            input_snapshot={"state": _audit_value(json.loads(snapshot)), "message": str(text)[:1000]},
+            tool_results=trace, result_summary=str(output)[:1000],
+        )
+
     try:
         if os.environ.get("OLLAMA_MODEL"):
             reply = Ollama().reply(history)
-            decision(s, "message.received", "Local model wrote supportive text; no model-generated actions were executed.", "ollama_reply", now)
+            record("Local model wrote supportive text; no model-generated actions were executed.", "ollama_reply", reply)
             return reply
-        if s.get("external_opt_in") and s.get("ai_consent") is True and os.environ.get("ANTHROPIC_API_KEY") and os.environ.get("ANTHROPIC_MODEL") and os.environ.get("GRITFIT_ENABLE_EXTERNAL", "").lower() == "true":
+        if not free_only() and s.get("external_opt_in") and s.get("ai_consent") is True and os.environ.get("ANTHROPIC_API_KEY") and os.environ.get("ANTHROPIC_MODEL") and os.environ.get("GRITFIT_ENABLE_EXTERNAL", "").lower() == "true":
             reply = Claude().run(SYSTEM, [{"role": "user", "content": "State: " + snapshot + "\nMessage: " + text}], tool_schema(), tools.execute)
-            decision(s, "message.received", "Model tool requests passed through backend guards; external effects still require the outbox.", "claude_reply", now)
+            record("Model tool requests passed through backend guards; external effects still require the outbox.", "claude_reply", reply)
             return reply[:4000]
     except (ProviderError, DomainError):
-        decision(s, "message.received", "Model unavailable or tool loop stopped; only the deterministic text fallback is used.", "safe_text_fallback", now)
+        record("Model unavailable or tool loop stopped; only the deterministic text fallback is used.", "safe_text_fallback")
     return None
 
 
@@ -216,10 +262,10 @@ def process_agent_event(store, user_id, event_id, now=None):
         for name, args in (intentions[:6] if proposed else []):
             try:
                 result = guarded.execute(name, args)
-                tool_results.append({"name": str(name)[:80], "status": str(result.get("status", "ok"))[:80]})
-            except DomainError:
+                tool_results.append(audit_tool(name, args, result=result))
+            except DomainError as exc:
                 accepted = False
-                tool_results.append({"name": str(name)[:80], "status": "rejected_by_backend_guard"})
+                tool_results.append(audit_tool(name, args, error=exc))
         if proposed and intentions and accepted:
             state = candidate
         elif proposed and intentions and not accepted:
@@ -227,14 +273,14 @@ def process_agent_event(store, user_id, event_id, now=None):
         if proposed:
             if os.environ.get("OLLAMA_MODEL"):
                 engine = "ollama"
-            elif (state.get("external_opt_in") and state.get("ai_consent") is True
+            elif (not free_only() and state.get("external_opt_in") and state.get("ai_consent") is True
                   and os.environ.get("ANTHROPIC_API_KEY")
                   and os.environ.get("ANTHROPIC_MODEL")
                   and os.environ.get("GRITFIT_ENABLE_EXTERNAL", "").lower() == "true"):
                 engine = "claude"
             else:
                 engine = "model"
-        elif os.environ.get("OLLAMA_MODEL") or os.environ.get("ANTHROPIC_API_KEY"):
+        elif os.environ.get("OLLAMA_MODEL") or (not free_only() and os.environ.get("ANTHROPIC_API_KEY")):
             engine = "safe-text-fallback"
 
         state.setdefault("agent_runs", []).append({

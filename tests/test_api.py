@@ -114,7 +114,8 @@ class ApiSecurity(unittest.TestCase):
         self.demo()
         response=self.client.get('/api/integrations')
         self.assertEqual(response.status_code,200)
-        self.assertEqual(len(response.json()['providers']),6)
+        self.assertTrue(response.json()['free_only'])
+        self.assertEqual([p['id'] for p in response.json()['providers']],['ollama'])
 
     def test_unconfigured_webhooks_reject_without_mutation(self):
         self.assertEqual(self.client.post('/webhooks/whatsapp',content=b'{}').status_code,401)

@@ -1,4 +1,4 @@
 <network-security-config>
-    <base-config cleartextTrafficPermitted="false"/>
-    <domain-config cleartextTrafficPermitted="true"><domain>10.0.2.2</domain><domain>127.0.0.1</domain><domain>localhost</domain></domain-config>
+    <!-- Debug Wi-Fi testing only. ServerPolicy limits HTTP to private LAN/emulator IPs. -->
+    <base-config cleartextTrafficPermitted="true"/>
 </network-security-config>

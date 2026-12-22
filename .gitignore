@@ -1,6 +1,9 @@
 __pycache__/
 *.py[cod]
 .venv/
+.voice-venv/
+.voice-models/
+.tools/
 .env
 .env.*
 !.env.example
@@ -13,4 +16,6 @@ test-results/
 *.log
 .DS_Store
 *.sqlite*
+*.storage.key
+.gritfit-encrypted-*.tmp
 

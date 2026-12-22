@@ -26,6 +26,12 @@ from .integrations import forget_call_recordings, register_integrations
 from .integrations import call_recording_retention_days
 from .privacy import is_admin, voice_retention_days
 from .agent import GuardedTools, model_reply
+from .config import free_only
+from .local_coach import classify_message, local_reply
+from .account_access import register_account_access
+from .insights import summarize
+from .outcomes import apply_review_outcome
+from .voice_routes import register_local_voice
 from .jobs import process_due_jobs, schedule_cleanup_job, schedule_state_jobs
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -94,6 +100,8 @@ def create_app(db_path=None):
 
     @app.middleware("http")
     async def security(request, call_next):
+        if free_only() and request.method == "POST" and request.url.path.startswith("/api/integrations/"):
+            return JSONResponse({"detail": "Free-only mode is active. Paid provider connections are unavailable; use Android reminders and the in-app coach."}, status_code=403)
         if request.method not in ("GET", "HEAD", "OPTIONS"):
             origin = request.headers.get("origin")
             expected = str(request.base_url).rstrip("/")
@@ -148,7 +156,7 @@ def create_app(db_path=None):
         return state, now
 
     def body(row, state, now):
-        return {"state": state, "csrf": row["csrf"], "now": iso(now),
+        return {"state": state, "csrf": row["csrf"], "now": iso(now), "free_only": free_only(),
                 "user": {"id": row["id"], "name": state["name"], "email": row["email"],
                          "demo": state["demo"], "admin": not bool(state["demo"]) and is_admin(row["id"])}}
 
@@ -159,16 +167,25 @@ def create_app(db_path=None):
     def integrations(request: Request):
         with store.connect() as db:
             identity(db, request)
-        return {"providers": provider_status()}
+        providers = provider_status()
+        return {"free_only": free_only(), "providers": [p for p in providers if not free_only() or p["id"] == "ollama"]}
 
     @app.get("/api/privacy")
     def privacy_settings(request: Request):
         with store.connect() as db:
             identity(db, request)
-        return {"voice_retention_days": voice_retention_days(),
+        return {"free_only": free_only(), "voice_retention_days": voice_retention_days(),
                 "call_retention_days": call_recording_retention_days(),
-                "ai_provider": "Claude receives bounded account state and the message being answered only when configured and separately consented.",
-                "recording": "Twilio call recording is off unless separately enabled. Transient audio is sent to Gnani STT only when configured and consent remains active."}
+                "ai_provider": "The recovery coach runs locally. An optional Ollama model runs on this server; paid AI is blocked in free-only mode." if free_only() else "External AI requires separate consent and server configuration.",
+                "recording": "Recordings stay on your server. Android system voice is optional and is not a clone of your voice." if free_only() else "Provider recording requires separate consent."}
+
+    @app.get("/api/insights")
+    def insights(request: Request):
+        with store.connect() as db:
+            row = identity(db, request)
+            state, now = load(row)
+            store.save(db, row["id"], state)
+            return summarize(state)
 
     @app.get("/api/disputes")
     def list_disputes(request: Request):
@@ -249,8 +266,11 @@ def create_app(db_path=None):
     def resolve_dispute(dispute_id: str, p: dict, request: Request):
         status = str(p.get("status", ""))
         resolution = str(p.get("resolution", "")).strip()
+        outcome = str(p.get("outcome", "note_only"))
         if status not in {"resolved", "rejected"} or not 1 <= len(resolution) <= 500:
             raise DomainError("Choose resolved or rejected and add a 1–500 character review note.")
+        if outcome not in {"note_only", "waive_virtual_stake"} or status != "resolved" and outcome != "note_only":
+            raise DomainError("A virtual stake can be waived only with an explicitly resolved review.")
         with store.connect() as db:
             admin = identity(db, request, True)
             if admin["demo"] or not is_admin(admin["id"]):
@@ -267,8 +287,11 @@ def create_app(db_path=None):
             target = db.execute("SELECT state FROM users WHERE id=?", (dispute["user_id"],)).fetchone()
             if target:
                 state = json.loads(target["state"])
+                correction = apply_review_outcome(state, dispute["window_id"], outcome, now)
+                if outcome != "note_only":
+                    state["windows"] = [dict(w, review_correction={**w["review_correction"], "reviewed_by": admin["id"], "resolution": resolution}) if w.get("id") == dispute["window_id"] else w for w in state["windows"]]
                 event(state, "dispute." + status,
-                      "A review request was " + status + ". Virtual points and workout evidence were not changed.", now)
+                      "A review request was " + status + ("; its virtual stake was waived. Exercise evidence was unchanged." if outcome != "note_only" else ". Virtual points and workout evidence were not changed."), now)
                 store.save(db, dispute["user_id"], state)
             return {"ok": True, "id": dispute_id, "status": status, "resolved_at": iso(now)}
 
@@ -288,6 +311,9 @@ def create_app(db_path=None):
         response = JSONResponse(body(row, state, now))
         response.set_cookie("gritfit_session", token, httponly=True, samesite="strict", secure=request.url.scheme == "https", max_age=lifetime)
         return response
+
+    register_account_access(app, store, identity, load, body, password_hash, token_hash, limit, login_response)
+    register_local_voice(app, store, identity, load, body, limit)
 
     @app.get("/api/health")
     def health():
@@ -386,24 +412,15 @@ def create_app(db_path=None):
         # Slow inference runs on a detached snapshot without holding SQLite's writer.
         snapshot = json.loads(json.dumps(s))
         intentions = []
-        proposed = model_reply(snapshot, now, text, intentions)
+        proposed = model_reply(snapshot, now, text, intentions) if classify_message(text) == "general" else None
         if not proposed:
             intentions = []
-        word = text.lower()
-        if any(w in word for w in ["done", "finished", "complete"]):
-            fallback = "I've heard your check-in. A message is a self-report; open your session and use its timer to record app completion evidence. Your points stay held until then."
-        elif any(w in word for w in ["tired", "busy", "miss", "hard", "can't"]):
-            fallback = "Some days are harder to make room for. You can use the 24-hour recovery window or pause your plan in settings. Your next small step is enough."
-        elif any(w in word for w in ["reason", "why", "motivat"]):
-            fallback = ("Here are your exact words: “" + s["commitment"]["reason"] + "”") if s["commitment"] else "Start by telling me what moving more would make possible for you. You can save it with your first commitment."
-        else:
-            fallback = "I'm your local, rule-based recovery coach. I can help you find your next session, remember your reason, or understand your recovery window. Your dashboard has the next step."
         with store.connect() as db:
             row = identity(db, request, True)
             if row["id"] != user_id:
                 raise HTTPException(409, "Account changed while responding. Reload to continue.")
             s, now = load(row)
-            reply = proposed or fallback
+            reply = proposed or local_reply(s, now, text)
             for run in snapshot["agent_runs"]:
                 if run["action"] in {"claude_reply", "ollama_reply", "safe_text_fallback"} and not any(r["id"] == run["id"] for r in s["agent_runs"]):
                     s["agent_runs"].append(run)
@@ -495,7 +512,7 @@ def create_app(db_path=None):
     async def upload_voice(request: Request):
         audio = await request.body()
         mime = request.headers.get("content-type", "").split(";")[0]
-        if mime not in {"audio/webm", "audio/ogg", "audio/mp4", "audio/wav"} or not 100 <= len(audio) <= 2_000_000:
+        if mime not in {"audio/webm", "audio/ogg", "audio/mp4", "audio/wav", "audio/mpeg", "audio/aac", "audio/3gpp", "audio/x-wav", "audio/flac"} or not 100 <= len(audio) <= 2_000_000:
             raise HTTPException(400, "Record an audio clip under 2 MB using a supported browser.")
         def upload(s, now, db, row):
             if not s["commitment"] or not s["commitment"]["voice_consent"]:

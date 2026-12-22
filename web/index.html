@@ -8,12 +8,15 @@
   <title>Gritfit — Make room for your comeback</title>
   <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/assets/style.css">
+  <link rel="stylesheet" href="/assets/mobile.css">
+  <script src="/assets/android.js" defer></script>
   <script src="/assets/app.js" type="module"></script>
 </head>
 <body>
   <a href="#main" class="skip-link">Skip to content</a>
   <div id="app"><main class="loading-screen"><span class="brand">gritfit<span class="brand-dot">.</span></span><p>Making room for your comeback…</p></main></div>
   <div id="toast" role="status" aria-live="polite"></div>
+  <dialog id="recovery-dialog" aria-labelledby="recovery-title"><h2 id="recovery-title">Save your recovery code</h2><p>This code is shown once. Keep it privately outside this app. Creating a new code replaces the old one.</p><code id="recovery-code" class="recovery-code"></code><div class="button-row"><button class="btn secondary" data-action="save-recovery-code">Save code to a file</button><button class="btn primary" data-action="close-recovery-code">I saved my code</button></div></dialog>
   <dialog id="confirm-dialog" aria-labelledby="confirm-title"><h2 id="confirm-title">Delete your account?</h2><p>This permanently deletes your commitments, messages, recordings and linked devices from this server.</p><div class="button-row"><button class="btn secondary" data-close-dialog>Keep my account</button><button class="btn danger" id="confirm-delete">Delete my account</button></div></dialog>
 </body>
 </html>

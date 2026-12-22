@@ -6,9 +6,8 @@ import java.net.URI
 
 class GritfitApi(private val secrets: DeviceSecrets) {
     fun request(path: String, payload: JSONObject? = null): JSONObject {
-        val base = URI(secrets.baseUrl())
-        require(base.scheme == "https" || (BuildConfig.DEBUG && base.scheme == "http" && base.host in setOf("10.0.2.2", "127.0.0.1", "localhost"))) { "Use HTTPS, or a debug localhost/emulator URL." }
-        require(!base.host.isNullOrBlank() && base.userInfo == null && base.query == null && base.fragment == null) { "Invalid server address." }
+        val base = URI(ServerPolicy.normalize(secrets.baseUrl(), BuildConfig.DEBUG))
+        require(path.startsWith("/api/device/") && !path.contains("..") && !path.startsWith("//")) { "Invalid device endpoint." }
         val connection = base.resolve(path).toURL().openConnection() as HttpURLConnection
         return try {
             connection.connectTimeout = 10000; connection.readTimeout = 15000
@@ -21,7 +20,16 @@ class GritfitApi(private val secrets: DeviceSecrets) {
             }
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            val text = stream?.bufferedReader()?.use { it.readText() } ?: "{}"
+            val text = stream?.bufferedReader()?.use { reader ->
+                val buffer = CharArray(4096); val result = StringBuilder()
+                while (true) {
+                    val count = reader.read(buffer)
+                    if (count < 0) break
+                    check(result.length + count <= 1_048_576) { "The server response is too large." }
+                    result.append(buffer, 0, count)
+                }
+                result.toString()
+            } ?: "{}"
             val result = JSONObject(text)
             check(code in 200..299) { result.optString("detail", "Server request failed ($code)") }
             result

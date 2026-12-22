@@ -1,3 +1,5 @@
+from unittest.mock import patch
+import os
 import base64
 import hashlib
 import hmac
@@ -10,6 +12,7 @@ import httpx
 from backend.providers import Gnani, PineLabs, ProviderError, Twilio, WhatsApp, provider_status
 
 
+@patch.dict(os.environ, {"GRITFIT_FREE_ONLY": "false"})
 class Providers(unittest.TestCase):
     def client(self, handler):
         return httpx.Client(transport=httpx.MockTransport(handler))
@@ -27,12 +30,12 @@ class Providers(unittest.TestCase):
             self.assertEqual(r.url.path,"/api/v1/tts/voice-clone/embeddings")
             self.assertIn(b'name="audio_file"', r.content)
             return httpx.Response(200,json={"data":{"voice_clone_embedding":{"embedding":"abc","shape":[1,768],"dtype":"torch.bfloat16"}}})
-        result=Gnani({"GRITFIT_ENABLE_EXTERNAL":"true","GNANI_API_KEY":"test-only"},self.client(handler)).embedding(b"audio","audio/wav")
+        result=Gnani({"GRITFIT_FREE_ONLY": "false", "GRITFIT_ENABLE_EXTERNAL":"true","GNANI_API_KEY":"test-only"},self.client(handler)).embedding(b"audio","audio/wav")
         self.assertEqual(result["embedding"],"abc")
 
     def test_voice_synthesis_refuses_words_not_from_saved_reason(self):
         with self.assertRaises(ProviderError):
-            Gnani({"GRITFIT_ENABLE_EXTERNAL":"true","GNANI_API_KEY":"test-only"},self.client(lambda r:self.fail("network called"))).synthesize("invented", {}, "saved reason")
+            Gnani({"GRITFIT_FREE_ONLY": "false", "GRITFIT_ENABLE_EXTERNAL":"true","GNANI_API_KEY":"test-only"},self.client(lambda r:self.fail("network called"))).synthesize("invented", {}, "saved reason")
 
     def test_plural_capture_uses_put_and_unique_reference(self):
         def handler(r):
@@ -42,7 +45,7 @@ class Providers(unittest.TestCase):
             self.assertEqual(r.url.path,"/api/pay/v1/orders/order1/capture")
             self.assertEqual(json.loads(r.content)["merchant_capture_reference"],"capture1")
             return httpx.Response(200,json={"data":{"order_id":"order1","status":"PROCESSED"}})
-        p=PineLabs({"GRITFIT_ENABLE_EXTERNAL":"true","PINELABS_CLIENT_ID":"test","PINELABS_CLIENT_SECRET":"test"},self.client(handler))
+        p=PineLabs({"GRITFIT_FREE_ONLY": "false", "GRITFIT_ENABLE_EXTERNAL":"true","PINELABS_CLIENT_ID":"test","PINELABS_CLIENT_SECRET":"test"},self.client(handler))
         self.assertEqual(p.capture("order1",100,"capture1")["status"],"PROCESSED")
 
     def test_payment_timeout_is_unknown_and_never_retried(self):
@@ -51,7 +54,7 @@ class Providers(unittest.TestCase):
             calls.append(r.url.path)
             if r.url.path.endswith('/token'):return httpx.Response(200,json={"access_token":"test"})
             raise httpx.ReadTimeout("timeout")
-        p=PineLabs({"GRITFIT_ENABLE_EXTERNAL":"true","PINELABS_CLIENT_ID":"test","PINELABS_CLIENT_SECRET":"test"},self.client(handler))
+        p=PineLabs({"GRITFIT_FREE_ONLY": "false", "GRITFIT_ENABLE_EXTERNAL":"true","PINELABS_CLIENT_ID":"test","PINELABS_CLIENT_SECRET":"test"},self.client(handler))
         with self.assertRaises(ProviderError) as error:p.create("ref1",100)
         self.assertIn("reconcile",str(error.exception).lower())
         self.assertEqual(len(calls),2)
@@ -64,7 +67,7 @@ class Providers(unittest.TestCase):
         self.assertFalse(WhatsApp.valid_signature(body,signature,""))
 
     def test_whatsapp_refuses_arbitrary_recipient(self):
-        w=WhatsApp({"GRITFIT_ENABLE_EXTERNAL":"true","WHATSAPP_TOKEN":"test","WHATSAPP_PHONE_NUMBER_ID":"id","WHATSAPP_API_VERSION":"v26.0","GRITFIT_TEST_PHONE":"+911111111111"},self.client(lambda r:self.fail("network called")))
+        w=WhatsApp({"GRITFIT_FREE_ONLY": "false", "GRITFIT_ENABLE_EXTERNAL":"true","WHATSAPP_TOKEN":"test","WHATSAPP_PHONE_NUMBER_ID":"id","WHATSAPP_API_VERSION":"v26.0","GRITFIT_TEST_PHONE":"+911111111111"},self.client(lambda r:self.fail("network called")))
         with self.assertRaises(ProviderError):w.send_template("+912222222222","soft_nudge",[])
 
     def test_status_never_returns_credentials(self):
@@ -73,7 +76,7 @@ class Providers(unittest.TestCase):
         self.assertIn("Gnani",result)
 
     def test_pinelabs_status_requires_signed_webhook_secret(self):
-        base = {"GRITFIT_ENABLE_EXTERNAL": "true", "PINELABS_CLIENT_ID": "client",
+        base = {"GRITFIT_FREE_ONLY": "false", "GRITFIT_ENABLE_EXTERNAL": "true", "PINELABS_CLIENT_ID": "client",
                 "PINELABS_CLIENT_SECRET": "secret"}
         status = next(item for item in provider_status(base) if item["id"] == "pinelabs")
         self.assertFalse(status["configured"])
@@ -99,7 +102,7 @@ class Providers(unittest.TestCase):
             self.assertEqual(payload["speaker_embedding"], embedding)
             self.assertEqual(payload["audio_config"]["container"], "wav")
             return httpx.Response(200, content=audio, headers={"Content-Type": "audio/wav"})
-        provider = Gnani({"GRITFIT_ENABLE_EXTERNAL": "true", "GNANI_API_KEY": "test-only"}, self.client(handler))
+        provider = Gnani({"GRITFIT_FREE_ONLY": "false", "GRITFIT_ENABLE_EXTERNAL": "true", "GNANI_API_KEY": "test-only"}, self.client(handler))
         self.assertEqual(provider.synthesize(reason, embedding, reason), audio)
 
     def test_gnani_transcription_uses_multipart_and_top_level_transcript(self):
@@ -109,24 +112,24 @@ class Providers(unittest.TestCase):
             self.assertIn(b'name="language_code"', request.content)
             self.assertIn(b"hi-IN", request.content)
             return httpx.Response(200, json={"success": True, "transcript": "मैं वापस आऊंगा"})
-        provider = Gnani({"GRITFIT_ENABLE_EXTERNAL": "true", "GNANI_API_KEY": "test-only"}, self.client(handler))
+        provider = Gnani({"GRITFIT_FREE_ONLY": "false", "GRITFIT_ENABLE_EXTERNAL": "true", "GNANI_API_KEY": "test-only"}, self.client(handler))
         self.assertEqual(provider.transcribe(b"audio", "audio/wav", "hi-IN"), "मैं वापस आऊंगा")
 
     def test_gnani_malformed_embedding_envelope_is_a_safe_provider_error(self):
-        provider = Gnani({"GRITFIT_ENABLE_EXTERNAL": "true", "GNANI_API_KEY": "test-only"},
+        provider = Gnani({"GRITFIT_FREE_ONLY": "false", "GRITFIT_ENABLE_EXTERNAL": "true", "GNANI_API_KEY": "test-only"},
                          self.client(lambda request: httpx.Response(200, json={"data": None})))
         with self.assertRaises(ProviderError):
             provider.embedding(b"audio", "audio/wav")
 
     def test_gnani_malformed_transcript_envelope_is_a_safe_provider_error(self):
-        provider = Gnani({"GRITFIT_ENABLE_EXTERNAL": "true", "GNANI_API_KEY": "test-only"},
+        provider = Gnani({"GRITFIT_FREE_ONLY": "false", "GRITFIT_ENABLE_EXTERNAL": "true", "GNANI_API_KEY": "test-only"},
                          self.client(lambda request: httpx.Response(200, json=[])))
         with self.assertRaises(ProviderError):
             provider.transcribe(b"audio", "audio/wav")
 
     def test_http_error_never_exposes_vendor_error_body_or_credentials(self):
         private = "private-api-key-value"
-        provider = Gnani({"GRITFIT_ENABLE_EXTERNAL": "true", "GNANI_API_KEY": private},
+        provider = Gnani({"GRITFIT_FREE_ONLY": "false", "GRITFIT_ENABLE_EXTERNAL": "true", "GNANI_API_KEY": private},
                          self.client(lambda request: httpx.Response(403, json={"error": private})))
         with self.assertRaises(ProviderError) as error:
             provider.embedding(b"audio", "audio/wav")
@@ -141,7 +144,7 @@ class Providers(unittest.TestCase):
             requests.append(request)
             return httpx.Response(200, json={"data": {"order_id": "order1", "status": "AUTHORIZED",
                 "purchase_details": {"customer": {"email_id": "private@example.test"}}, "order_token": "private-order-token"}})
-        provider = PineLabs({"GRITFIT_ENABLE_EXTERNAL": "true", "PINELABS_CLIENT_ID": "test", "PINELABS_CLIENT_SECRET": "test"}, self.client(handler))
+        provider = PineLabs({"GRITFIT_FREE_ONLY": "false", "GRITFIT_ENABLE_EXTERNAL": "true", "PINELABS_CLIENT_ID": "test", "PINELABS_CLIENT_SECRET": "test"}, self.client(handler))
         receipt = provider.get("order1")
         provider.cancel("order1")
         self.assertEqual([(r.method, r.url.path) for r in requests], [
@@ -159,14 +162,14 @@ class Providers(unittest.TestCase):
             if request.url.path.endswith("/token"):
                 return httpx.Response(200, json={"access_token": "test-token"})
             return httpx.Response(200, json={"data": {"order_id": "order1", "status": "AUTHORIZED"}})
-        provider = PineLabs({"GRITFIT_ENABLE_EXTERNAL": "true", "PINELABS_CLIENT_ID": "test", "PINELABS_CLIENT_SECRET": "test"}, self.client(handler))
+        provider = PineLabs({"GRITFIT_FREE_ONLY": "false", "GRITFIT_ENABLE_EXTERNAL": "true", "PINELABS_CLIENT_ID": "test", "PINELABS_CLIENT_SECRET": "test"}, self.client(handler))
         provider.get("order1")
         self.assertEqual(len(set(request_ids)), 2)
 
     def test_plural_missing_order_receipt_is_not_success(self):
         def handler(request):
             return httpx.Response(200, json={"access_token": "test-token"} if request.url.path.endswith("/token") else {})
-        provider = PineLabs({"GRITFIT_ENABLE_EXTERNAL": "true", "PINELABS_CLIENT_ID": "test", "PINELABS_CLIENT_SECRET": "test"}, self.client(handler))
+        provider = PineLabs({"GRITFIT_FREE_ONLY": "false", "GRITFIT_ENABLE_EXTERNAL": "true", "PINELABS_CLIENT_ID": "test", "PINELABS_CLIENT_SECRET": "test"}, self.client(handler))
         with self.assertRaises(ProviderError):
             provider.cancel("order1")
 
@@ -180,13 +183,13 @@ class Providers(unittest.TestCase):
             self.assertEqual(payload["template"]["components"][0]["parameters"], [{"type": "text", "text": "Alex"}])
             return httpx.Response(200, json={"messaging_product": "whatsapp", "contacts": [{"input": "911111111111", "wa_id": "911111111111"}],
                 "messages": [{"id": "wamid.test1", "message_status": "accepted"}]})
-        provider = WhatsApp({"GRITFIT_ENABLE_EXTERNAL": "true", "WHATSAPP_TOKEN": "test-token", "WHATSAPP_PHONE_NUMBER_ID": "123456",
+        provider = WhatsApp({"GRITFIT_FREE_ONLY": "false", "GRITFIT_ENABLE_EXTERNAL": "true", "WHATSAPP_TOKEN": "test-token", "WHATSAPP_PHONE_NUMBER_ID": "123456",
                             "WHATSAPP_API_VERSION": "v26.0", "GRITFIT_TEST_PHONE": "+911111111111"}, self.client(handler))
         receipt = provider.send_template("+911111111111", "soft_nudge", ["Alex"])
         self.assertEqual(receipt, {"sid": "wamid.test1", "status": "accepted"})
 
     def test_whatsapp_missing_message_receipt_is_not_success(self):
-        provider = WhatsApp({"GRITFIT_ENABLE_EXTERNAL": "true", "WHATSAPP_TOKEN": "test-token", "WHATSAPP_PHONE_NUMBER_ID": "123456",
+        provider = WhatsApp({"GRITFIT_FREE_ONLY": "false", "GRITFIT_ENABLE_EXTERNAL": "true", "WHATSAPP_TOKEN": "test-token", "WHATSAPP_PHONE_NUMBER_ID": "123456",
                             "WHATSAPP_API_VERSION": "v26.0", "GRITFIT_TEST_PHONE": "+911111111111"},
                             self.client(lambda request: httpx.Response(200, json={"messaging_product": "whatsapp"})))
         with self.assertRaises(ProviderError):
@@ -211,12 +214,12 @@ class Providers(unittest.TestCase):
             self.assertEqual(fields["StatusCallback"], [callback_url])
             self.assertEqual(fields["To"], ["+911111111111"])
             return httpx.Response(201, json={"sid": "CAtest", "status": "queued", "auth_token": "vendor-private-field", "to": "+911111111111"})
-        provider = Twilio({"GRITFIT_ENABLE_EXTERNAL": "true", "TWILIO_ACCOUNT_SID": "ACtest", "TWILIO_AUTH_TOKEN": "test-token",
+        provider = Twilio({"GRITFIT_FREE_ONLY": "false", "GRITFIT_ENABLE_EXTERNAL": "true", "TWILIO_ACCOUNT_SID": "ACtest", "TWILIO_AUTH_TOKEN": "test-token",
                            "TWILIO_FROM_NUMBER": "+15555555555", "GRITFIT_TEST_PHONE": "+911111111111"}, self.client(handler))
         self.assertEqual(provider.call("+911111111111", audio_url, callback_url), {"sid": "CAtest", "status": "queued"})
 
     def test_external_status_requires_both_opt_in_and_credentials(self):
-        statuses = provider_status({"GRITFIT_ENABLE_EXTERNAL": "true"})
+        statuses = provider_status({"GRITFIT_FREE_ONLY": "false", "GRITFIT_ENABLE_EXTERNAL": "true"})
         self.assertFalse(any(s["enabled"] for s in statuses))
 
     def test_plural_hosted_checkout_uses_top_level_redirect_contract(self):
@@ -233,7 +236,7 @@ class Providers(unittest.TestCase):
             self.assertEqual(payload["merchant_order_reference"], "ref1")
             return httpx.Response(200, json={"order_id": "order1", "redirect_url": "https://pluraluat.v2.pinepg.in/checkout/test",
                 "token": "private-checkout-token", "response_code": 200, "response_message": "Order Creation Successful."})
-        provider = PineLabs({"GRITFIT_ENABLE_EXTERNAL": "true", "PINELABS_CLIENT_ID": "test", "PINELABS_CLIENT_SECRET": "test"}, self.client(handler))
+        provider = PineLabs({"GRITFIT_FREE_ONLY": "false", "GRITFIT_ENABLE_EXTERNAL": "true", "PINELABS_CLIENT_ID": "test", "PINELABS_CLIENT_SECRET": "test"}, self.client(handler))
         receipt = provider.checkout("ref1", 100)
         self.assertEqual(receipt, {"order_id": "order1", "redirect_url": "https://pluraluat.v2.pinepg.in/checkout/test", "status": "CREATED"})
 
@@ -244,7 +247,7 @@ class Providers(unittest.TestCase):
                 return httpx.Response(200, json={"access_token": "test-token"})
             attempted.append(request)
             return httpx.Response(500, json={"error": "private vendor details"})
-        provider = PineLabs({"GRITFIT_ENABLE_EXTERNAL": "true", "PINELABS_CLIENT_ID": "test", "PINELABS_CLIENT_SECRET": "test"}, self.client(handler))
+        provider = PineLabs({"GRITFIT_FREE_ONLY": "false", "GRITFIT_ENABLE_EXTERNAL": "true", "PINELABS_CLIENT_ID": "test", "PINELABS_CLIENT_SECRET": "test"}, self.client(handler))
         with self.assertRaises(ProviderError) as error:
             provider.capture("order1", 100, "capture1")
         self.assertIn("unknown", str(error.exception).lower())
@@ -264,7 +267,7 @@ class Providers(unittest.TestCase):
             if request.url.path.endswith("/token"):
                 return httpx.Response(200, json={"access_token": "test-token"})
             return httpx.Response(200, content=b"not-json")
-        provider = PineLabs({"GRITFIT_ENABLE_EXTERNAL": "true", "PINELABS_CLIENT_ID": "test", "PINELABS_CLIENT_SECRET": "test"}, self.client(handler))
+        provider = PineLabs({"GRITFIT_FREE_ONLY": "false", "GRITFIT_ENABLE_EXTERNAL": "true", "PINELABS_CLIENT_ID": "test", "PINELABS_CLIENT_SECRET": "test"}, self.client(handler))
         with self.assertRaises(ProviderError) as error:
             provider.cancel("order1")
         self.assertIn("unknown", str(error.exception).lower())

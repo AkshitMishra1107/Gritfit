@@ -7,6 +7,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from fastapi import HTTPException, Request
 from .domain import DomainError, act, dt, event, get_window, iso, uid, verify
+from .reminders import register_reminders
 
 
 def register_devices(app, store, identity, load, body):
@@ -36,6 +37,8 @@ def register_devices(app, store, identity, load, body):
         if not row:
             raise HTTPException(401, "Device token is invalid or revoked.")
         return row
+
+    register_reminders(app, store, device_identity, load)
 
     @app.post("/webhooks/gym")
     async def gym_webhook(request: Request):

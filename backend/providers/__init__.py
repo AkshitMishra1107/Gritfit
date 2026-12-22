@@ -16,6 +16,7 @@ from uuid import uuid4
 from xml.sax.saxutils import escape
 
 import httpx
+from ..config import free_only
 
 
 class ProviderError(RuntimeError):
@@ -34,6 +35,8 @@ class Provider:
         self.client = client or httpx.Client(timeout=15, follow_redirects=False, trust_env=False)
 
     def enabled(self):
+        if free_only(self.config):
+            raise ProviderError("Free-only mode blocks paid providers. Use the in-app coach and Android reminders.")
         if self.config.get("GRITFIT_ENABLE_EXTERNAL", "").lower() != "true":
             raise ProviderError("External services are disabled. Local mode continues to work.")
         if any(not self.config.get(k) for k in self.keys):
@@ -412,7 +415,7 @@ class Claude(Provider):
 
 def provider_status(config=None):
     config = os.environ if config is None else config
-    external = config.get("GRITFIT_ENABLE_EXTERNAL", "").lower() == "true"
+    external = not free_only(config) and config.get("GRITFIT_ENABLE_EXTERNAL", "").lower() == "true"
     specs = [
         ("gnani", "Gnani Vachana", Gnani.keys, "Voice cloning, speech synthesis and transcription adapter."),
         ("pinelabs", "Pine Labs · UAT", PineLabs.keys + ("PINELABS_WEBHOOK_SECRET",), "Sandbox pre-authorizations and signed status reconciliation."),

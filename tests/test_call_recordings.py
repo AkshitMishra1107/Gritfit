@@ -1,3 +1,4 @@
+import os
 import json
 import tempfile
 import unittest
@@ -18,6 +19,7 @@ from backend.providers import ProviderError, Twilio
 from backend.store import Store
 
 
+@patch.dict(os.environ, {"GRITFIT_FREE_ONLY": "false"})
 class CallRecordingFlow(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -172,7 +174,7 @@ class CallRecordingFlow(unittest.TestCase):
                 return "I will return to my goal."
 
         fake_twilio = FakeTwilio()
-        env = {"GRITFIT_ENABLE_EXTERNAL": "true", "TWILIO_ACCOUNT_SID": "AC" + "0" * 32,
+        env = {"GRITFIT_FREE_ONLY": "false", "GRITFIT_ENABLE_EXTERNAL": "true", "TWILIO_ACCOUNT_SID": "AC" + "0" * 32,
                "TWILIO_AUTH_TOKEN": "test-token", "TWILIO_FROM_NUMBER": "+911111111111",
                "GRITFIT_TEST_PHONE": "+911111111111", "GNANI_API_KEY": "test-key"}
         with patch.dict("os.environ", env), patch("backend.integrations.Twilio", return_value=fake_twilio), \
@@ -203,7 +205,7 @@ class CallRecordingFlow(unittest.TestCase):
                 self.called = True
                 return "not allowed"
 
-        env = {"GRITFIT_ENABLE_EXTERNAL": "true", "TWILIO_ACCOUNT_SID": "AC" + "0" * 32,
+        env = {"GRITFIT_FREE_ONLY": "false", "GRITFIT_ENABLE_EXTERNAL": "true", "TWILIO_ACCOUNT_SID": "AC" + "0" * 32,
                "TWILIO_AUTH_TOKEN": "test-token", "TWILIO_FROM_NUMBER": "+911111111111",
                "GRITFIT_TEST_PHONE": "+911111111111", "GNANI_API_KEY": "test-key"}
         fake_gnani = MustNotTranscribe()
@@ -234,7 +236,7 @@ class CallRecordingFlow(unittest.TestCase):
         with self.store.connect() as db:
             queue_remote_recording_delete(db, self.recording_sid, self.now)
 
-        config = {"GRITFIT_ENABLE_EXTERNAL": "true", "TWILIO_ACCOUNT_SID": "AC" + "0" * 32,
+        config = {"GRITFIT_FREE_ONLY": "false", "GRITFIT_ENABLE_EXTERNAL": "true", "TWILIO_ACCOUNT_SID": "AC" + "0" * 32,
                   "TWILIO_AUTH_TOKEN": "test-token", "TWILIO_FROM_NUMBER": "+911111111111",
                   "GRITFIT_TEST_PHONE": "+911111111111"}
         with patch.dict("os.environ", config), patch("backend.integrations.Twilio") as mock_twilio:
@@ -258,6 +260,7 @@ class CallRecordingFlow(unittest.TestCase):
                                          (self.recording_sid,)).fetchone())
 
 
+@patch.dict(os.environ, {"GRITFIT_FREE_ONLY": "false"})
 class TwilioRecordingAdapter(unittest.TestCase):
     def test_outbound_call_records_only_when_callback_is_provided(self):
         requests = []
@@ -267,7 +270,7 @@ class TwilioRecordingAdapter(unittest.TestCase):
             return httpx.Response(201, json={"sid": "CA" + "a" * 32, "status": "queued"})
 
         client = httpx.Client(transport=httpx.MockTransport(handler))
-        config = {"GRITFIT_ENABLE_EXTERNAL": "true", "TWILIO_ACCOUNT_SID": "AC" + "0" * 32,
+        config = {"GRITFIT_FREE_ONLY": "false", "GRITFIT_ENABLE_EXTERNAL": "true", "TWILIO_ACCOUNT_SID": "AC" + "0" * 32,
                   "TWILIO_AUTH_TOKEN": "test-token", "TWILIO_FROM_NUMBER": "+911111111111",
                   "GRITFIT_TEST_PHONE": "+911111111111"}
         provider = Twilio(config, client)
@@ -290,7 +293,7 @@ class TwilioRecordingAdapter(unittest.TestCase):
             requests.append(request)
             return httpx.Response(200, content=b"RIFFaudio", headers={"content-type": "audio/x-wav"})
 
-        config = {"GRITFIT_ENABLE_EXTERNAL": "true", "TWILIO_ACCOUNT_SID": "AC" + "0" * 32,
+        config = {"GRITFIT_FREE_ONLY": "false", "GRITFIT_ENABLE_EXTERNAL": "true", "TWILIO_ACCOUNT_SID": "AC" + "0" * 32,
                   "TWILIO_AUTH_TOKEN": "test-token", "TWILIO_FROM_NUMBER": "+911111111111",
                   "GRITFIT_TEST_PHONE": "+911111111111"}
         provider = Twilio(config, httpx.Client(transport=httpx.MockTransport(handler)))
@@ -301,7 +304,7 @@ class TwilioRecordingAdapter(unittest.TestCase):
         self.assertEqual(requests[0].headers["authorization"], "Basic " + __import__("base64").b64encode(b"AC" + b"0" * 32 + b":test-token").decode())
 
     def test_recording_download_rejects_oversized_and_non_audio(self):
-        config = {"GRITFIT_ENABLE_EXTERNAL": "true", "TWILIO_ACCOUNT_SID": "AC" + "0" * 32,
+        config = {"GRITFIT_FREE_ONLY": "false", "GRITFIT_ENABLE_EXTERNAL": "true", "TWILIO_ACCOUNT_SID": "AC" + "0" * 32,
                   "TWILIO_AUTH_TOKEN": "test-token", "TWILIO_FROM_NUMBER": "+911111111111",
                   "GRITFIT_TEST_PHONE": "+911111111111"}
         provider = Twilio(config, httpx.Client(transport=httpx.MockTransport(

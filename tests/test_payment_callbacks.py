@@ -17,6 +17,7 @@ from backend.providers import PineLabs
 from backend.store import Store
 
 
+@patch.dict(os.environ, {"GRITFIT_FREE_ONLY": "false"})
 class PineWebhookSignature(unittest.TestCase):
     def setUp(self):
         self.secret = base64.b64encode(b"Pine test signing key").decode()
@@ -40,6 +41,7 @@ class PineWebhookSignature(unittest.TestCase):
             self.webhook_id, self.timestamp, self.raw, self.signature, self.secret, now=1796328301))
 
 
+@patch.dict(os.environ, {"GRITFIT_FREE_ONLY": "false"})
 class PaymentAndMessageCallbacks(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -227,7 +229,7 @@ class PaymentAndMessageCallbacks(unittest.TestCase):
                 return {"sid": "wamid-accepted", "status": "accepted"}
 
         provider = CaptureTemplate()
-        with patch.dict(os.environ, {"GRITFIT_ENABLE_EXTERNAL": "true", "GRITFIT_TEST_PHONE": "+911111111111"}), \
+        with patch.dict(os.environ, {"GRITFIT_FREE_ONLY": "false", "GRITFIT_ENABLE_EXTERNAL": "true", "GRITFIT_TEST_PHONE": "+911111111111"}), \
                 patch("backend.integrations.WhatsApp", return_value=provider):
             with patch("backend.integrations.datetime") as clock:
                 clock.now.return_value = datetime.now(timezone.utc).replace(hour=12)

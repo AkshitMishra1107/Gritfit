@@ -17,6 +17,7 @@ from backend.providers import PineLabs, Twilio
 from backend.store import Store
 
 
+@patch.dict(os.environ, {"GRITFIT_FREE_ONLY": "false"})
 class CompletedProviderFlows(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -55,7 +56,7 @@ class CompletedProviderFlows(unittest.TestCase):
     def test_old_plan_messages_and_interventions_are_not_reenqueued(self):
         self.window["commitment_id"] = "old"
         self.state["interventions"] = [{"id": "old-intervention", "window_id": "window", "created_at": self.now.isoformat()}]
-        with patch.dict(os.environ, {"GRITFIT_ENABLE_EXTERNAL": "true"}), self.store.connect() as db:
+        with patch.dict(os.environ, {"GRITFIT_FREE_ONLY": "false", "GRITFIT_ENABLE_EXTERNAL": "true"}), self.store.connect() as db:
             enqueue(db, "user", self.state)
             self.assertEqual(db.execute("SELECT count(*) FROM outbox").fetchone()[0], 0)
 
@@ -82,7 +83,7 @@ class CompletedProviderFlows(unittest.TestCase):
     def test_nightly_reconciliation_includes_authorized_orders_idempotently(self):
         with self.store.connect() as db:
             db.execute("INSERT INTO external_stakes VALUES ('window','user','reference','order',500,'AUTHORIZED',NULL)")
-        with patch.dict(os.environ, {"GRITFIT_ENABLE_EXTERNAL": "true"}):
+        with patch.dict(os.environ, {"GRITFIT_FREE_ONLY": "false", "GRITFIT_ENABLE_EXTERNAL": "true"}):
             queue_nightly_reconciliation(self.store, self.now)
             queue_nightly_reconciliation(self.store, self.now)
         with self.store.connect() as db:
@@ -92,7 +93,7 @@ class CompletedProviderFlows(unittest.TestCase):
         self.window.update(state="completed", verified_at=self.now.isoformat(), stake_status="CANCELLED")
         with self.store.connect() as db:
             db.execute("INSERT INTO external_stakes VALUES ('window','user','reference','order',500,'AUTHORIZED',NULL)")
-        with patch.dict(os.environ, {"GRITFIT_ENABLE_EXTERNAL": "true"}), self.store.connect() as db:
+        with patch.dict(os.environ, {"GRITFIT_FREE_ONLY": "false", "GRITFIT_ENABLE_EXTERNAL": "true"}), self.store.connect() as db:
             enqueue(db, "user", self.state)
             self.assertIsNone(db.execute("SELECT 1 FROM outbox WHERE id='wa-release:window'").fetchone())
             db.execute("UPDATE external_stakes SET status='CANCELLED' WHERE window_id='window'")
@@ -101,7 +102,7 @@ class CompletedProviderFlows(unittest.TestCase):
 
     def test_weekly_job_writes_local_summary_and_approved_external_template(self):
         job = {"id": "weekly-1", "user_id": "user", "payload": {"commitment_id": "current"}}
-        with patch.dict(os.environ, {"GRITFIT_ENABLE_EXTERNAL": "true"}):
+        with patch.dict(os.environ, {"GRITFIT_FREE_ONLY": "false", "GRITFIT_ENABLE_EXTERNAL": "true"}):
             _run_weekly_summary(self.store, job, self.now)
         with self.store.connect() as db:
             saved = json.loads(db.execute("SELECT state FROM users WHERE id='user'").fetchone()[0])
@@ -118,7 +119,7 @@ class CompletedProviderFlows(unittest.TestCase):
             with self.store.connect() as db:
                 db.execute("UPDATE external_stakes SET status='CANCELLED' WHERE window_id='window'")
             return {"order_id": "order", "status": "AUTHORIZED"}
-        with patch.dict(os.environ, {"GRITFIT_ENABLE_EXTERNAL": "true"}), patch("backend.integrations.PineLabs") as provider:
+        with patch.dict(os.environ, {"GRITFIT_FREE_ONLY": "false", "GRITFIT_ENABLE_EXTERNAL": "true"}), patch("backend.integrations.PineLabs") as provider:
             provider.return_value.by_reference.side_effect = stale_get
             ExternalRuntime(self.store).process_one()
         with self.store.connect() as db:
@@ -133,7 +134,7 @@ class CompletedProviderFlows(unittest.TestCase):
             db.execute("INSERT INTO external_stakes VALUES ('window','user','reference','order',500,'CANCELLED',NULL)")
             db.execute("INSERT INTO outbox VALUES ('capture','user','capture',?,'pending',NULL,1)",
                        (json.dumps({"window_id": "window"}),))
-        with patch.dict(os.environ, {"GRITFIT_ENABLE_EXTERNAL": "true"}), patch("backend.integrations.PineLabs") as provider:
+        with patch.dict(os.environ, {"GRITFIT_FREE_ONLY": "false", "GRITFIT_ENABLE_EXTERNAL": "true"}), patch("backend.integrations.PineLabs") as provider:
             ExternalRuntime(self.store).process_one()
             provider.return_value.capture.assert_not_called()
         with self.store.connect() as db:
@@ -144,7 +145,7 @@ class CompletedProviderFlows(unittest.TestCase):
         self.window.update(stake_status="CAPTURED", recovery_state="StakeForfeited")
         with self.store.connect() as db:
             db.execute("INSERT INTO external_stakes VALUES ('window','user','reference','order',500,'AUTHORIZED',NULL)")
-        with patch.dict(os.environ, {"GRITFIT_ENABLE_EXTERNAL": "true"}), self.store.connect() as db:
+        with patch.dict(os.environ, {"GRITFIT_FREE_ONLY": "false", "GRITFIT_ENABLE_EXTERNAL": "true"}), self.store.connect() as db:
             enqueue(db, "user", self.state)
             self.assertEqual(db.execute("SELECT count(*) FROM outbox WHERE kind='capture'").fetchone()[0], 0)
 
@@ -165,13 +166,14 @@ class CompletedProviderFlows(unittest.TestCase):
         self.assertEqual(len(saved["windows"][0]["attempts"]), 1)
 
 
+@patch.dict(os.environ, {"GRITFIT_FREE_ONLY": "false"})
 class AdditionalProviderContracts(unittest.TestCase):
     def test_sms_adapter_uses_configured_recipient_and_delivery_callback(self):
         requests = []
         def handler(request):
             requests.append(request)
             return httpx.Response(201, json={"sid": "SM" + "a" * 32, "status": "queued"})
-        config = {"GRITFIT_ENABLE_EXTERNAL": "true", "TWILIO_ACCOUNT_SID": "ACtest", "TWILIO_AUTH_TOKEN": "test",
+        config = {"GRITFIT_FREE_ONLY": "false", "GRITFIT_ENABLE_EXTERNAL": "true", "TWILIO_ACCOUNT_SID": "ACtest", "TWILIO_AUTH_TOKEN": "test",
                   "TWILIO_FROM_NUMBER": "+15551234568", "GRITFIT_TEST_PHONE": "+15551234567"}
         provider = Twilio(config, httpx.Client(transport=httpx.MockTransport(handler)))
         provider.send_sms("+15551234567", "A supportive reminder", "https://gritfit.test/webhooks/twilio/sms")
@@ -184,7 +186,7 @@ class AdditionalProviderContracts(unittest.TestCase):
         def handler(request):
             calls.append(request)
             return httpx.Response(200, json={"access_token": "temporary-token", "expires_in": 120})
-        config = {"GRITFIT_ENABLE_EXTERNAL": "true", "PINELABS_CLIENT_ID": "cache-test", "PINELABS_CLIENT_SECRET": "private"}
+        config = {"GRITFIT_FREE_ONLY": "false", "GRITFIT_ENABLE_EXTERNAL": "true", "PINELABS_CLIENT_ID": "cache-test", "PINELABS_CLIENT_SECRET": "private"}
         provider = PineLabs(config, httpx.Client(transport=httpx.MockTransport(handler)))
         PineLabs._tokens.clear()
         with patch("backend.providers.time.monotonic", return_value=100):

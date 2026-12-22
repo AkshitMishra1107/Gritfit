@@ -6,13 +6,13 @@ the intended operator account. This command only reads the local database.
 import argparse
 import os
 import sqlite3
-from contextlib import closing
 from pathlib import Path
+from .storage_security import EncryptedDatabase, StorageSecurityError
 
 
 def find_account_id(database_path, email):
     path = Path(database_path).resolve()
-    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+    with EncryptedDatabase(path).connect(readonly=True) as db:
         row = db.execute("SELECT id FROM users WHERE email=? AND demo=0",
                          (email.strip().lower(),)).fetchone()
     return row[0] if row else None
@@ -29,7 +29,7 @@ def main():
     path = os.environ.get("GRITFIT_DB") or project / "data" / "gritfit.sqlite"
     try:
         user_id = find_account_id(path, args.email)
-    except sqlite3.Error:
+    except (sqlite3.Error, StorageSecurityError):
         parser.exit(1, "The account database could not be read. Start Gritfit and create the intended account first.\n")
     if not user_id:
         parser.exit(1, "No existing personal account uses that email.\n")

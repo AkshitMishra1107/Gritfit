@@ -96,7 +96,7 @@ def schedule(s, now):
         start = datetime(day.year, day.month, day.day, hour, minute, tzinfo=zone)
         end = start.astimezone(timezone.utc) + timedelta(minutes=c["duration_minutes"])
         key = iso(start)
-        if day.weekday() not in c["days"] or end <= now or any(w["opens_at"] == key and w["state"] != "cancelled" for w in s["windows"]):
+        if day.weekday() not in c["days"] or end <= now or any(w["opens_at"] == key and (w["state"] != "cancelled" or w.get("recovery_state") == "WaivedByReview") for w in s["windows"]):
             continue
         s["windows"].append({"id": uid(), "commitment_id": c["id"], "opens_at": key, "closes_at": iso(end),
                              "grace_deadline": iso(end + timedelta(hours=24)), "state": "scheduled",
@@ -186,6 +186,10 @@ def tick(s, now):
             if len(w["attempts"]) >= 3 and len(channels) >= 2 and w["stake_status"] == "AUTHORIZED":
                 w["recovery_state"] = "NoResponse"
                 act(s, "capture", {"window_id": w["id"]}, now, trusted=True)
+        if w["state"] == "missed" and now > dt(w["grace_deadline"]) and w["stake_status"] == "AUTHORIZED":
+            w["stake_status"] = "CANCELLED"
+            w["recovery_state"] = "ExpiredUnverified"
+            event(s, "stake.expired", "The virtual hold expired without exercise verification. Recommitment or insufficient confirmed reminder attempts cannot justify forfeiture.", now)
 
 
 def act(s, action, p, now, trusted=False):
