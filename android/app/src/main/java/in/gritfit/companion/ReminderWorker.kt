@@ -18,13 +18,15 @@ class ReminderWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val preferences = context.getSharedPreferences("gritfit_worker",Context.MODE_PRIVATE)
         val secrets = DeviceSecrets(context)
         val token = secrets.token(); val server = secrets.baseUrl()
-        if (token.isEmpty() || !preferences.getBoolean("reminders_enabled",false) ||
+        val local = WorkspaceMode.local(context)
+        fun sameWorkspace() = WorkspaceMode.local(context) == local && secrets.token() == token && secrets.baseUrl() == server
+        if ((!local && token.isEmpty()) || !preferences.getBoolean("reminders_enabled",false) ||
             !ReminderNotifications.allowed(context) || !ReminderPolicy.allowedHour(LocalTime.now().hour)) return@withLock Result.success()
         try {
-            val api = GritfitApi(secrets)
+            val api = GritfitApi(secrets,context)
             val reminders = withContext(Dispatchers.IO) { api.request("/api/device/reminders").getJSONArray("reminders") }
             for (index in 0 until minOf(reminders.length(),20)) {
-                if (secrets.token() != token || secrets.baseUrl() != server || !preferences.getBoolean("reminders_enabled",false)) break
+                if (!sameWorkspace() || !preferences.getBoolean("reminders_enabled",false)) break
                 val reminder = reminders.getJSONObject(index); val id = reminder.optString("id")
                 if (!ReminderPolicy.validId(id)) continue
                 val seen = ReminderNotifications.seen(context,id)
@@ -35,7 +37,7 @@ class ReminderWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 }
                 withContext(Dispatchers.IO) { api.request("/api/device/reminders/ack",JSONObject().put("id",id)) }
                 if (!seen && preferences.getBoolean("voice_reminders",false) && preferences.getBoolean("reminders_enabled",false) &&
-                    secrets.token() == token && secrets.baseUrl() == server && ReminderPolicy.allowedHour(LocalTime.now().hour)) {
+                    sameWorkspace() && ReminderPolicy.allowedHour(LocalTime.now().hour)) {
                     OfflineReminderVoice.speak(context,reminder.optString("voice_text",reminder.optString("body")))
                 }
             }

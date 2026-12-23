@@ -53,7 +53,13 @@ def main():
     java = shutil.which("java")
     if not java or not args.apk.is_file() or not args.signer.is_file():
         parser.error("Java, the unsigned release APK and the official apksigner.jar are required.")
-    keystore, password = publisher_key(ROOT / "data" / "signing")
+    # Keep publisher credentials outside the source checkout, which may be synced.
+    base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share")
+    location = base / "Gritfit" / "signing"
+    previous = ROOT / "data" / "signing"
+    if previous.exists() and not location.exists():
+        raise RuntimeError(f"Move the existing signing directory privately to {location} before signing.")
+    keystore, password = publisher_key(location)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run([java, "-jar", str(args.signer), "sign", "--ks", str(keystore), "--ks-type", "PKCS12",
                     "--ks-key-alias", "gritfit", "--ks-pass", "file:" + str(password),
@@ -62,7 +68,7 @@ def main():
     digest = hashlib.sha256(args.output.read_bytes()).hexdigest()
     args.output.with_suffix(".apk.sha256").write_text(digest + "  " + args.output.name + "\n", encoding="ascii")
     print("Verified signed APK:", args.output)
-    print("Back up data/signing privately. It is required to publish compatible updates.")
+    print("Back up this directory privately to keep publishing compatible updates:", location)
 
 
 if __name__ == "__main__":

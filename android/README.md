@@ -1,45 +1,49 @@
-# Gritfit for Android
+# Gritfit Android — on-device workspace
 
-This is the installable Gritfit app, with the full dashboard, account/onboarding flow, session timer, recovery coach, saved-voice recording/replay, activity history, settings, export and demo screens. It displays the existing responsive interface in Android System WebView and adds optional native phone data, notifications, offline system speech and Android document export. No paid SDK, API key or Play Store account is needed to install the debug APK.
+The default launcher bundles the interface and the pure Python commitment engine in the APK. No laptop, server address, account signup or paid API is needed for the core workspace. Android 9 (API28) is the minimum. Python3.11 supports both ARM64 and32-bit ARM; emulator builds use `-PgritfitEmulator=true` for x86_64.
 
-The app still needs a reachable Gritfit backend. It does not run the Python server on the phone and does not turn a temporary sharing link into permanent hosting.
+## Core and platform boundaries
 
-## Install and connect
+- The local engine runs through Chaquopy. Android Keystore AES-GCM protects the AtomicFile workspace. Corrupt data or a missing key fails closed rather than silently replacing the workspace.
+- WebViewAssetLoader serves bundled assets at `https://appassets.androidplatform.net`. Only that main-frame origin can use the native message bridge. JavaScript cannot claim native evidence privileges, select an arbitrary clock or submit device-only routes.
+- Modern WebViews use a main-frame listener. Older Android 9 WebViews use an origin-bound message port for the bundled main page. A compiled APK alone cannot establish physical-phone compatibility.
+- Separate server mode is optional and preserves origin checks, HTTPS release restrictions and encrypted pairing credentials. Changing servers clears pairing and cookies.
 
-1. Download `gritfit-android-debug` from a successful GitHub Actions Android job, unzip it and transfer `app-debug.apk` to the phone.
-2. Open the APK and allow installation from that specific source when Android asks. The minimum OS is Android 9. Health Connect also needs a supported phone/version and an installed provider of exercise records.
-3. Start Gritfit on your own computer. Use its HTTPS address, or run the existing free sharing command from the repository for a temporary demo. Keep the computer awake.
-4. Open **Gritfit**, paste that server's root address, and choose **Open Gritfit**. Sign in, create an account or explore the isolated demo.
-5. For real phone data, use a personal account, enable the relevant sharing consent, then choose **Connections → Connect this Android phone**. The device token is stored encrypted in Android Keystore and is never returned to the web interface.
-6. Open **Phone** to grant optional Usage Access/Health Connect permissions, sync exercise sessions, or enable reminders.
+## Private camera assessment
 
-HTTPS is needed for browser microphone recording. A debug APK also accepts private Wi-Fi HTTP addresses (for example `http://192.168.1.20:8000`) and emulator `http://10.0.2.2:8000`. The server must listen on the reachable interface, and your firewall must allow the connection. HTTP is unencrypted; browser microphone capture may be unavailable over LAN HTTP, so use HTTPS or upload an existing audio file. The release app allows HTTPS only.
+`camera_assess` opens the app's private CameraX activity. It never invokes a gallery picker or external capture provider. Images are captured into memory, assessed by bundled MLKit image-label/pose models and recycled. No photo is written to gallery, app export, server, logs or a saved photo history. FLAG_SECURE prevents normal screenshots of the live camera view. Interrupted tasks release their in-memory bitmap when analysis terminates.
 
-## Native features and limits
+ActivityEvidencePolicy classifies context as `context_match`, `retry` or `uncertain`. It does not establish exercise effort, honesty, sweat or body changes. The conservative label policy needs genuine-photo validation; some valid activity photos may remain uncertain. Start/end receipt metadata is trusted-host submitted to `/device/photo-assessment`; no photo bytes cross into JavaScript/Python. Start/end photos are assessed independently, so this implementation does not claim cross-image visual comparison or cross-session duplicate detection.
 
-- The origin-bound message bridge is injected only for the explicitly selected server. Other sites open in the browser; certificate errors fail closed. There is no unrestricted JavaScript interface.
-- Microphone access is granted only to the selected origin after Android permission. Audio upload uses the system picker. JSON export uses Android's document picker rather than broad storage permission.
-- App usage reports aggregate a fixed list of distraction apps for exact session windows. Complete coverage requires enough history and observation before the window began. Reels and Shorts cannot be separated from their parent apps.
-- Health Connect exercise is synced when you press **Sync**. Manually entered sessions are excluded. Hardware attestation and background Health Connect reading are not implemented.
-- Background usage/reminder work uses WorkManager's 15-minute interval. Android battery management, quiet hours, network access and server availability may delay delivery. Reminders are not exact alarms.
-- Spoken reminders are optional and use an installed offline Android voice. They are not voice clones or phone calls. If no suitable offline voice is installed, the notification remains available without speech. Silent mode and local 9 PM–8 AM quiet hours are respected.
-- Logging out removes local pairing through the web/native connection. Changing servers clears local pairing and web sign-in. Revoke old devices in the original server's **Connections** screen as well.
-- The debug APK is for direct installation/testing. Store publication, release signing and real-device verification remain separate steps.
+## Voice
 
-## Build and checks
+English SpeechRecognizer uses the installed Android service and prefers offline recognition, but some providers may require network access. The UI must disclose this before first use. No app-owned paid API key is included. Microphone permission is requested only for explicit talking/recording.
 
-Use JDK 17, Gradle 8.11.1, Android SDK platform 36 and build tools 35.0.0:
+CoachVoice uses an installed offline English TextToSpeech voice. Warm/energetic styles adjust delivery rate/pitch. Android Voice metadata does not reliably expose gender: male/female preference is best effort and the actual voice ID plus `gender_guaranteed:false` is returned. The app must not claim a distinct male/female voice exists when that phone exposes only one. Text remains available if recognition or speech is unavailable. Speech stops on backgrounding.
 
-```sh
-gradle -p android :app:assembleDebug :app:testDebugUnitTest --no-daemon
-```
+## Optional friend SMS and acknowledgements
 
-The existing GitHub Actions workflow performs this build and uploads the APK. Unit tests cover usage coverage, server-origin restrictions, debug-only private HTTP access, safe navigation and reminder policy. A successful build does not establish that microphone capture, notification delivery or Health Connect has been exercised on a physical phone.
+Default disabled. Native SmsSetupActivity explains the SEND_SMS/RECEIVE_SMS permissions, requires the owner to acknowledge an included SIM SMS allowance and then requests Android permission. Carrier-free delivery cannot be guaranteed. This permission flow is for direct APK testing/distribution; Google Play SMS permission policy eligibility has not been established.
 
-## Web/native bridge
+Only engine-prepared messages/recipients are used. GET `/device/pledge-alerts` reserves eligible queue events; POST `/device/pledge-alerts/authorize` rechecks rest, consent and cancellation immediately before a send. Multi-part messages are refused. A native persisted attempt marker plus engine leases prevents blind duplicate retries. Unknown is recorded before attempting; real platform sent/delivery callbacks advance the state. No real message is sent during tests without a ready SIM and explicit opt-in.
 
-`window.GritfitAndroid.postMessage(JSON.stringify({id, action, ...fields}))` is available when Android System WebView supports `WEB_MESSAGE_LISTENER`. Listen using `GritfitAndroid.onmessage = event => { const reply = JSON.parse(event.data); }`. Replies use `{id, ok, result}` or `{id, ok:false, error}`.
+The signature-permission protected RecipientReplyReceiver observes new SMS only. It immediately ignores everything except exact `GFIT JOIN <6HEX>` or `GFIT CLOSE <6HEX>` commands from the configured recipient. It never reads SMS history or persists/logs unrelated messages. The engine separately verifies one-use code, expiry and agreement version. This is phone-SIM acknowledgement, not a bank settlement or independent tamper-proof identity system.
 
-Actions: `status`, `pair` (`token`), `sync`, `permissions`, `notification_permission`, `forget`, `server_settings`, `save_file` (`filename`, `mime:"application/json"`, `text`; max 8 MB). Only the main frame at the selected origin can invoke them. Pairing uses the native-selected server address, never an address supplied by JavaScript. No action returns the device token.
+An app cannot reliably receive its own uninstall broadcast or block Android uninstall. Goal agreement closure and local device/privacy controls remain separate.
 
-Phone reminders use bearer-authenticated `GET /api/device/reminders` and `POST /api/device/reminders/ack` with `{id}`. Notifications are deduplicated locally and acknowledged after posting; the server controls account ownership and reminder eligibility.
+## Bridge contract
+
+Requests: `window.GritfitAndroid.postMessage(JSON.stringify({id,action,...}))`. Replies: `{id,ok,result}` or `{id,ok:false,error}`. Origin/main-frame checks are mandatory. The web adapter uses correlated request IDs.
+
+- `api`: local `{path,method,body,binary_base64?,mime?}` -> `{status,body}`; host strips caller-controlled `native` and clock fields.
+- `camera_assess`: `{window_id,activity:gym|home|walk|run,phase:start|end}` -> assessment receipt. The native host persists its trusted receipt before replying. Use selected photo context for custom activities.
+- `speech_start` / `speech_stop`: permission-based recognition; `gritfit:speech` events have listening/partial/processing/result/stopped/error states and optional text.
+- `speak`: `{text,voice_gender:male|female,voice_style:warm|energetic}` -> actual installed voice metadata. `stop_speaking` cancels.
+- `sms_setup`: open explicit permission/allowance setup; `sms_process`: process only prepared eligible messages; `status.sms` exposes readiness.
+- `status`, `sync`, `permissions`, `notification_permission`, `forget`, `server_settings`, `save_file` preserve the existing boundaries. JSON exports use Android's document picker, max8MB. Photo files cannot be supplied through that picker.
+
+## Background limits and verification
+
+WorkManager runs usage/reminders and opt-in SMS checks at a15-minute best-effort interval. Local workers do not require internet; SMS still needs the carrier. Android can delay/stop work. Health Connect is optional, needs its app/permissions on compatible Android9 phones, and manually entered records are excluded.
+
+See the [phone and build guide](../docs/ANDROID_PHONE.md) for prerequisites, setup, release verification and device testing.

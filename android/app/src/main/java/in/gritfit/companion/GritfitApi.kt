@@ -3,13 +3,15 @@ package `in`.gritfit.companion
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URI
+import android.content.Context
 
-class GritfitApi(private val secrets: DeviceSecrets) {
+class GritfitApi(private val secrets: DeviceSecrets, private val context: Context) {
     fun request(path: String, payload: JSONObject? = null): JSONObject {
+        require(path.startsWith("/api/device/") && !path.contains("..") && !path.startsWith("//")) { "Invalid device endpoint." }
+        if (WorkspaceMode.local(context)) return LocalWorkspace(context).device(path.removePrefix("/api"),payload)
         val (server, token) = secrets.credentials()
         require(token.isNotEmpty()) { "Connect this phone to Gritfit before syncing." }
         val base = URI(ServerPolicy.normalize(server, BuildConfig.DEBUG))
-        require(path.startsWith("/api/device/") && !path.contains("..") && !path.startsWith("//")) { "Invalid device endpoint." }
         val connection = base.resolve(path).toURL().openConnection() as HttpURLConnection
         return try {
             connection.connectTimeout = 10000; connection.readTimeout = 15000

@@ -2,12 +2,17 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <uses-permission android:name="android.permission.CAMERA"/>
+    <uses-permission android:name="android.permission.SEND_SMS"/>
+    <uses-permission android:name="android.permission.RECEIVE_SMS"/>
+    <uses-feature android:name="android.hardware.camera.any" android:required="false"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions"/>
     <uses-permission android:name="android.permission.health.READ_EXERCISE"/>
     <queries>
         <package android:name="com.google.android.apps.healthdata"/>
         <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
+        <intent><action android:name="android.speech.RecognitionService"/></intent>
         <intent><action android:name="android.provider.MediaStore.RECORD_SOUND"/></intent>
     </queries>
     <application android:label="Gritfit" android:icon="@mipmap/ic_launcher" android:theme="@style/GritfitTheme" android:allowBackup="false" android:networkSecurityConfig="@xml/network_security_config" android:supportsRtl="true">
@@ -15,6 +20,12 @@
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
         </activity>
         <activity android:name=".DeviceSettingsActivity" android:exported="false"/>
+        <activity android:name=".CameraAssessmentActivity" android:exported="false" android:excludeFromRecents="true"/>
+        <activity android:name=".SmsSetupActivity" android:exported="false"/>
+        <receiver android:name=".SmsDeliveryReceiver" android:exported="false"/>
+        <receiver android:name=".RecipientReplyReceiver" android:exported="true" android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter><action android:name="android.provider.Telephony.SMS_RECEIVED"/></intent-filter>
+        </receiver>
         <activity android:name=".PrivacyActivity" android:exported="true">
             <intent-filter><action android:name="androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE"/></intent-filter>
         </activity>

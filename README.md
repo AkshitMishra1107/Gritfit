@@ -2,7 +2,11 @@
 
 Gritfit is a recovery-first fitness commitment app. It helps someone set a routine, plan sessions, see their follow-through, and recover after a missed session without treating a streak as the goal.
 
-## What is built
+## Start with the Android app
+
+The standalone Android 9+ app is the primary phone experience. The [Android guide](docs/ANDROID_PHONE.md) covers installation, camera check-ins, voice, commitments, SMS, backups, testing and private signing. The APK runs on the phone without a server. The optional website below is a separate earlier experience.
+
+## Optional server and web app
 
 - Responsive web app with local accounts, a clearly isolated demo, onboarding, commitments, schedules, timed sessions, an in-app recovery coach, activity history, settings, data export, and account deletion.
 - FastAPI and SQLite backend with persistent state, per-account isolation, CSRF protection, request limits, a transactional event ledger, and a server-side recovery rules engine.

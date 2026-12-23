@@ -598,6 +598,10 @@
           );
         } else {
           render();
+          if (W().some((w) => w.id === id && w.evidence_issue)) {
+            window.scrollTo(0,0);
+            return;
+          }
           toast(
             r.status === "cancelled"
               ? "Capture cancelled. No completion recorded."

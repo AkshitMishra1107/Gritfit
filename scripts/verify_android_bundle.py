@@ -1,0 +1,58 @@
+"""Check that the phone release actually contains the standalone app."""
+from argparse import ArgumentParser
+from io import BytesIO
+from hashlib import sha256
+from pathlib import Path
+from zipfile import ZipFile, is_zipfile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def require(condition, detail):
+    if not condition:
+        raise ValueError(detail)
+
+
+def verify(path):
+    with ZipFile(path) as apk:
+        require(apk.testzip() is None, "Damaged APK archive")
+        names = set(apk.namelist())
+        web = ["index.html", "app.js", "android.js", "app-v4.js", "v4.css", "privacy.html", "terms.html"]
+        web.extend(f"assets/coach-{coach}.png" for coach in ("bumi", "nori", "pip"))
+        for relative in web:
+            actual = apk.read("assets/" + relative)
+            expected = (ROOT / "web" / relative).read_bytes()
+            if relative.endswith(".js"):
+                require(actual.startswith(b"// Source SHA256 " + sha256(expected).hexdigest().encode()), f"Stale compiled script: {relative}")
+            else:
+                require(actual == expected, f"Stale web asset: {relative}")
+        for arch in ("arm64-v8a", "armeabi-v7a"):
+            require(f"lib/{arch}/libpython3.11.so" in names, f"Missing offline runtime: {arch}")
+        bundled = set()
+        for name in names:
+            if not name.startswith("assets/chaquopy/"):
+                continue
+            data = BytesIO(apk.read(name))
+            if is_zipfile(data):
+                with ZipFile(data) as archive:
+                    bundled.update(archive.namelist())
+        for module in ("offline_api", "commitment_v4", "domain"):
+            require(any(p.startswith(f"backend/{module}.py") for p in bundled),
+                    f"Missing phone module: {module}")
+        require(any("tzdata/zoneinfo/Asia/Kolkata" in p for p in bundled), "No Indian time zone data")
+        for name in names | bundled:
+            require(not name.lower().endswith((".p12", ".jks", ".env", ".keystore", ".sqlite", "password.txt")),
+                    f"Private file in APK: {name}")
+        models = sorted(n for n in names if n.endswith("tflite"))
+        require("assets/efficientnet_lite0.tflite" in models, "Missing equipment classifier")
+        require(any("mlkit_label" in n for n in models) and any("mlkit_pose" in n for n in models),
+                "Check bundled image labeling and pose detection models")
+        print("Phone UI, three coaches, both ARM runtimes, local rules and time zones verified.")
+        print("Model assets:", ", ".join(models))
+
+
+if __name__ == "__main__":
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("apk", type=Path)
+    verify(parser.parse_args().apk)

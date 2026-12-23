@@ -19,18 +19,19 @@ class CompanionSync(private val context: Context) {
 
     private suspend fun sync(includeHealth: Boolean): String {
         val secrets = DeviceSecrets(context)
-        require(secrets.token().isNotEmpty()) { "Pair with your Gritfit server first." }
-        val api = GritfitApi(secrets); val state = api.request("/api/device/windows")
+        val local=WorkspaceMode.local(context)
+        require(local || secrets.token().isNotEmpty()) { "Pair with your Gritfit server first." }
+        val api = GritfitApi(secrets,context); val state = api.request("/api/device/windows")
         val windows = state.getJSONArray("windows"); val now = Instant.now()
         var sent = 0; var skipped = 0
-        val health = if (includeHealth && HealthConnectClient.getSdkStatus(context) == HealthConnectClient.SDK_AVAILABLE) HealthConnectClient.getOrCreate(context) else null
+        val health = if (includeHealth && !local && HealthConnectClient.getSdkStatus(context) == HealthConnectClient.SDK_AVAILABLE) HealthConnectClient.getOrCreate(context) else null
         val permissions = health?.permissionController?.getGrantedPermissions() ?: emptySet()
         val canRead = HealthPermission.getReadPermission(ExerciseSessionRecord::class) in permissions
         for (i in 0 until windows.length()) {
             val window = windows.getJSONObject(i)
-            if (window.getString("state") in setOf("completed", "cancelled")) continue
+            if (window.getString("state") in setOf("completed", "cancelled", "protected_rest", "rest", "allowed_skip", "skipped", "rescheduled") || window.optBoolean("rest_exempt") || window.optBoolean("protected_rest")) continue
             val id = window.getString("id"); val start = Instant.parse(window.getString("opens_at"))
-            val end = Instant.parse(window.getString("closes_at")); val grace = Instant.parse(window.getString("grace_deadline"))
+            val end = Instant.parse(window.getString("closes_at")); val grace = Instant.parse(window.optString("response_deadline",window.optString("grace_deadline",window.getString("closes_at"))))
             if (start > now) continue
             if (!UsageCollector.hasPermission(context)) secrets.stopObserving()
             if (!secrets.usageSynced(id) && now >= end && now < grace && state.optBoolean("usage_consent") && UsageCollector.hasPermission(context)) {
@@ -67,6 +68,6 @@ class CompanionSync(private val context: Context) {
                 } while (page != null)
             }
         }
-        return "$sent reports synced. $skipped partial windows skipped. ${if (includeHealth && !canRead) "Health Connect permission unavailable." else ""}"
+        return "$sent reports synced. $skipped partial windows skipped. ${if (local) "Photo check-ins determine activity-context completion on this phone." else if (includeHealth && !canRead) "Health Connect permission unavailable." else ""}"
     }
 }

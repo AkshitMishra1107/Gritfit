@@ -4,10 +4,14 @@ import android.Manifest
 import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Process
+import android.provider.OpenableColumns
+import android.util.Base64
 import android.text.InputType
 import android.view.View
 import android.webkit.*
@@ -19,30 +23,93 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.health.connect.client.HealthConnectClient
 import androidx.lifecycle.lifecycleScope
-import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import androidx.webkit.WebViewAssetLoader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
+
+private typealias AppReply = (String) -> Unit
 
 /** Complete Gritfit interface; native phone access is bound to one chosen server origin. */
 class FullAppActivity : ComponentActivity() {
     private var web: WebView? = null
+    private var localPort: WebMessagePort? = null
+    private val supportsListener by lazy { WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) }
+
+    // API 28 ships with WebMessagePort. Give only the bundled main document
+    // a port, scoped to its exact origin. Never expose a JavascriptInterface.
+    private fun attachLocalPort(view: WebView, url: String) {
+        if (supportsListener || !onDevice || web !== view || !trustedPage() ||
+            url.substringBefore('#') != WorkspaceMode.START || localPort != null) return
+        try {
+            val ports = view.createWebMessageChannel()
+            val host = ports[0]
+            localPort = host
+            host.setWebMessageCallback(object : WebMessagePort.WebMessageCallback() {
+                override fun onMessage(port: WebMessagePort, message: WebMessage) {
+                    if (localPort !== host || web !== view || !onDevice || !trustedPage()) return
+                    handleNative(message.data ?: "") { value ->
+                        if (localPort === host && web === view && onDevice && trustedPage())
+                            host.postMessage(WebMessage(value))
+                    }
+                }
+            })
+            view.postWebMessage(WebMessage("gritfit:local", arrayOf(ports[1])), Uri.parse(WorkspaceMode.ORIGIN))
+        } catch (_: Exception) { showWebViewUpdate() }
+    }
     private var server = ""
+    private val onDevice get() = WorkspaceMode.local(this)
+    private val bundledAssets by lazy { WebViewAssetLoader.Builder()
+        .addPathHandler("/assets/",WebViewAssetLoader.AssetsPathHandler(this)).build() }
     private var nativeToolbar: View? = null
     private lateinit var progress: ProgressBar
     private lateinit var errorPanel: LinearLayout
     private lateinit var errorText: TextView
     private var mediaPermission: PermissionRequest? = null
     private var filePicker: ValueCallback<Array<Uri>>? = null
-    private var notificationReply: Pair<String, JavaScriptReplyProxy>? = null
-    private data class SaveRequest(val id: String, val reply: JavaScriptReplyProxy, val bytes: ByteArray)
+    private var filePickerJson = false
+    private var notificationReply: Pair<String, AppReply>? = null
+    private data class SaveRequest(val id: String, val reply: AppReply, val bytes: ByteArray)
     private var saveRequest: SaveRequest? = null
+    private data class CaptureRequest(val id:String,val reply:AppReply,val windowId:String,val activity:String,val phase:String)
+    private var captureRequest:CaptureRequest?=null
+    private var speechPermissionReply:Pair<String,AppReply>?=null
+    private val coachVoice by lazy { CoachVoice(this) { detail -> runOnUiThread {
+        if(trustedPage()) {
+            web?.evaluateJavascript("window.dispatchEvent(new CustomEvent('gritfit:speech',{detail:"+detail.toString()+"}));",null)
+            if(detail.optString("source")=="tts") {
+                val voice=JSONObject(detail.toString()).put("status",when(detail.optString("status")){"speaking"->"speaking";"speech_done"->"done";else->"error"})
+                web?.evaluateJavascript("window.dispatchEvent(new CustomEvent('gritfit:voice',{detail:"+voice.toString()+"}));",null)
+            }
+        }
+    } } }
+    private val capturePhoto=registerForActivityResult(ActivityResultContracts.StartActivityForResult()){ result ->
+        val pending=captureRequest;captureRequest=null
+        if(pending!=null && trustedPage() && onDevice){
+            if(result.resultCode!=RESULT_OK){respond(pending.reply,pending.id,JSONObject().put("status","cancelled").put("phase",pending.phase))}
+            else lifecycleScope.launch {
+                try {
+                    val assessment=JSONObject(result.data?.getStringExtra("assessment") ?: "{}")
+                        .put("window_id",pending.windowId).put("activity",pending.activity).put("phase",pending.phase)
+                    val saved=withContext(Dispatchers.IO){LocalWorkspace(this@FullAppActivity).request("/device/photo-assessment","POST",assessment,true)}
+                    if(saved.getInt("status") !in 200..299)throw IllegalStateException(saved.optJSONObject("body")?.optString("detail") ?: "This session is not available for that capture.")
+                    respond(pending.reply,pending.id,assessment)
+                }catch(error:Exception){if(error is CancellationException)throw error;respond(pending.reply,pending.id,null,error.message ?: "Photo assessment could not be recorded.")}
+            }
+        }
+    }
 
     private val microphone = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        speechPermissionReply?.let { (id,reply) ->
+            speechPermissionReply=null
+            if(granted && trustedPage())try{coachVoice.start();respond(reply,id,JSONObject().put("listening",true))}catch(e:Exception){respond(reply,id,null,e.message ?: "Speech could not start.")}
+            else respond(reply,id,null,"Microphone access was not granted. You can still use text.")
+        }
         mediaPermission?.let {
             if (granted && trustedPage() && ServerPolicy.sameOrigin(server, it.origin.toString()))
                 it.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) else it.deny()
@@ -57,8 +124,19 @@ class FullAppActivity : ComponentActivity() {
         notificationReply = null
     }
     private val chooseFile = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        val selection = if (result.resultCode == RESULT_OK) result.data?.data?.let { arrayOf(it) } else null
-        filePicker?.onReceiveValue(selection); filePicker = null
+        val callback = filePicker; filePicker = null
+        val json = filePickerJson
+        val uri = if (result.resultCode == RESULT_OK) result.data?.data else null
+        val source = web
+        if (callback != null) {
+            if (uri == null || !trustedPage()) callback.onReceiveValue(null)
+            else lifecycleScope.launch {
+                val allowed = withContext(Dispatchers.IO) { selectedFileAllowed(uri,json) }
+                val current = allowed && web === source && trustedPage()
+                callback.onReceiveValue(if (current) arrayOf(uri) else null)
+                if (!allowed) Toast.makeText(this@FullAppActivity,if (json) "Choose a Gritfit JSON backup under 8 MB." else "Choose an audio recording under 2 MB from your phone's audio picker.",Toast.LENGTH_LONG).show()
+            }
+        }
     }
     private val saveFile = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val pending = saveRequest; saveRequest = null
@@ -79,6 +157,7 @@ class FullAppActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        applyAppearance(getSharedPreferences("gritfit_ui",MODE_PRIVATE).getString("appearance","system").orEmpty())
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (web?.canGoBack() == true) web?.goBack() else {
@@ -86,6 +165,7 @@ class FullAppActivity : ComponentActivity() {
                 }
             }
         })
+        if (onDevice) { openApp(WorkspaceMode.ORIGIN,notificationRoute(intent)); return }
         val saved = getSharedPreferences("gritfit_shell", MODE_PRIVATE).getString("server_url", DeviceSecrets(this).baseUrl()).orEmpty()
         val address = runCatching { ServerPolicy.normalize(saved, BuildConfig.DEBUG) }.getOrDefault("")
         if (address.isEmpty()) showServerSetup() else openApp(address, notificationRoute(intent))
@@ -93,12 +173,22 @@ class FullAppActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent); setIntent(intent)
-        if (server.isNotEmpty()) web?.loadUrl("$server/#${notificationRoute(intent)}")
+        if (server.isNotEmpty()) web?.loadUrl(appAddress(notificationRoute(intent)))
     }
 
     private fun notificationRoute(intent: Intent): String =
-        intent.getStringExtra("route")?.takeIf { it in setOf("home", "coach", "schedule") } ?: "home"
+        when(intent.getStringExtra("route")){"coach"->"coach";"schedule","plan"->"plan";else->"today"}
     private fun px(value: Int) = (value * resources.displayMetrics.density).toInt()
+    @Suppress("DEPRECATION")
+    private fun applyAppearance(mode:String) {
+        val dark=mode=="dark" || (mode=="system" && resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK==Configuration.UI_MODE_NIGHT_YES)
+        val colour=if(dark)Color.rgb(17,20,22)else Color.rgb(242,243,243)
+        window.statusBarColor=colour;window.navigationBarColor=colour
+        val light=View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        window.decorView.systemUiVisibility=if(dark)window.decorView.systemUiVisibility and light.inv()else window.decorView.systemUiVisibility or light
+        web?.setBackgroundColor(colour)
+    }
+    private fun appAddress(route: String = "today") = if (onDevice) "${WorkspaceMode.START}#$route" else "$server/#$route"
     private fun insets(view: View) {
         ViewCompat.setOnApplyWindowInsetsListener(view) { target, window ->
             val bars = window.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
@@ -116,8 +206,13 @@ class FullAppActivity : ComponentActivity() {
             text = value; textSize = size; setTextColor(Color.rgb(32,42,54)); setPadding(0,px(8),0,px(12))
         }) }
         text("gritfit.", 38f)
-        text("Your commitment, on your phone.", 26f)
-        text("Open your Gritfit server to use your dashboard, sessions, recovery coach and settings. Phone data and notifications stay optional.", 17f)
+        text("Choose where your plan lives.", 26f)
+        text("The complete everyday app works on this phone. A separate server is optional for people who already run one.", 17f)
+        form.addView(Button(this).apply { text = "Use Gritfit on this phone"; setOnClickListener {
+            if (!onDevice) BackgroundWork.forget(this@FullAppActivity)
+            WorkspaceMode.select(this@FullAppActivity,true); openApp(WorkspaceMode.ORIGIN)
+        } })
+        text("Optional: connect a separate server", 21f)
         text("Gritfit server address", 15f)
         val address = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
@@ -132,9 +227,18 @@ class FullAppActivity : ComponentActivity() {
                 val chosen = ServerPolicy.normalize(address.text.toString(), BuildConfig.DEBUG)
                 val changing = server.isNotEmpty() && server != chosen
                 val connect = {
-                    if (changing) { BackgroundWork.forget(this@FullAppActivity); CookieManager.getInstance().removeAllCookies(null) }
-                    getSharedPreferences("gritfit_shell", MODE_PRIVATE).edit().putString("server_url",chosen).apply()
-                    openApp(chosen)
+                    val openChosen = {
+                        WorkspaceMode.select(this@FullAppActivity,false)
+                        getSharedPreferences("gritfit_shell", MODE_PRIVATE).edit().putString("server_url",chosen).apply()
+                        openApp(chosen)
+                    }
+                    if (changing) {
+                        BackgroundWork.forget(this@FullAppActivity)
+                        CookieManager.getInstance().removeAllCookies {
+                            CookieManager.getInstance().flush()
+                            openChosen()
+                        }
+                    } else openChosen()
                 }
                 if (changing) AlertDialog.Builder(this@FullAppActivity).setTitle("Change your Gritfit server?")
                     .setMessage("This removes this phone's pairing and sign-in. Your account remains on the previous server.")
@@ -142,7 +246,7 @@ class FullAppActivity : ComponentActivity() {
                 else connect()
             } catch (e: IllegalArgumentException) { error.text = e.message }
         } })
-        text("Free setup: run Gritfit on your own computer and paste its HTTPS sharing address here. The computer must stay running. A temporary demo address can change when sharing restarts.", 15f)
+        text("Server mode needs its host to stay running. The default phone workspace works without a laptop, server address or internet connection.", 15f)
         if (BuildConfig.DEBUG) text("For local Wi-Fi testing, this debug APK also accepts a private address such as http://192.168.1.20:8000. Both devices must share a trusted network; HTTP is unencrypted. The release app requires HTTPS.", 14f)
         if (server.isNotEmpty()) form.addView(Button(this).apply { text = "Return to current server"; setOnClickListener { openApp(server) } })
         outer.addView(ScrollView(this).apply { addView(form) }, LinearLayout.LayoutParams(-1,-1)); setContentView(outer)
@@ -150,13 +254,14 @@ class FullAppActivity : ComponentActivity() {
 
     @Suppress("SetJavaScriptEnabled")
     private fun openApp(address: String, route: String = "home") {
+        localPort?.close(); localPort = null
         web?.apply { stopLoading(); destroy() }; server = address
         val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.WHITE) }; insets(layout)
         val toolbar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(px(12),0,px(8),0) }
         nativeToolbar = toolbar
         toolbar.addView(TextView(this).apply {
             text = "gritfit."; textSize = 24f; setTextColor(Color.rgb(32,42,54)); setPadding(px(4),px(12),0,px(10))
-            setOnClickListener { web?.loadUrl("$server/#home") }
+            setOnClickListener { web?.loadUrl(appAddress()) }
         }, LinearLayout.LayoutParams(0,-2,1f))
         toolbar.addView(Button(this).apply { text = "Phone"; contentDescription = "Phone permissions and reminders"
             setOnClickListener { startActivity(Intent(this@FullAppActivity, DeviceSettingsActivity::class.java)) } })
@@ -167,7 +272,7 @@ class FullAppActivity : ComponentActivity() {
         layout.addView(progress, LinearLayout.LayoutParams(-1,px(3)))
         errorPanel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(24),px(24),px(24),px(20)); visibility = View.GONE }
         errorText = TextView(this).apply { textSize = 17f }; errorPanel.addView(errorText)
-        errorPanel.addView(Button(this).apply { text = "Try again"; setOnClickListener { web?.loadUrl("$server/#home") } })
+        errorPanel.addView(Button(this).apply { text = "Try again"; setOnClickListener { web?.loadUrl(appAddress()) } })
         layout.addView(errorPanel)
         val browser = WebView(this); web = browser; browser.setBackgroundColor(Color.rgb(246,247,249))
         browser.settings.apply {
@@ -175,11 +280,19 @@ class FullAppActivity : ComponentActivity() {
             javaScriptCanOpenWindowsAutomatically = false; setSupportMultipleWindows(false)
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             mediaPlaybackRequiresUserGesture = true; setGeolocationEnabled(false); safeBrowsingEnabled = true
-            userAgentString += " GritfitAndroid/${BuildConfig.VERSION_NAME}"
+            userAgentString += " GritfitAndroid/${BuildConfig.VERSION_NAME}" + if (onDevice) " GritfitLocal" else ""
         }
         CookieManager.getInstance().apply { setAcceptCookie(true); setAcceptThirdPartyCookies(browser,false) }
         if (BuildConfig.DEBUG) WebView.setWebContentsDebuggingEnabled(true)
         browser.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                if (!onDevice) return null
+                if (!ServerPolicy.sameOrigin(WorkspaceMode.ORIGIN,request.url.toString())) return localResponse(403,JSONObject().put("detail","External requests are unavailable in the phone workspace."))
+                if (request.url.path?.startsWith("/api/") == true) return localApiResource(request)
+                return bundledAssets.shouldInterceptRequest(request.url)?.apply {
+                    responseHeaders = mapOf("Content-Security-Policy" to "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'", "X-Content-Type-Options" to "nosniff")
+                } ?: localResponse(404,JSONObject().put("detail","This page is not included in Gritfit."))
+            }
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val url = request.url.toString()
                 if (ServerPolicy.sameOrigin(server,url)) return false
@@ -189,18 +302,21 @@ class FullAppActivity : ComponentActivity() {
                 return true
             }
             override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                localPort?.close(); localPort = null
                 mediaPermission?.deny(); mediaPermission = null
+                filePicker?.onReceiveValue(null); filePicker = null
                 errorPanel.visibility = View.GONE; view.visibility = View.VISIBLE; progress.visibility = View.VISIBLE
             }
             override fun onPageFinished(view: WebView, url: String) {
                 CookieManager.getInstance().flush()
+                attachLocalPort(view,url)
                 if (trustedPage() && errorPanel.visibility != View.VISIBLE) nativeToolbar?.visibility = View.GONE
             }
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                if (request.isForMainFrame) showConnectionError("Can't reach your Gritfit server. Check Wi-Fi and make sure the server is running.")
+                if (request.isForMainFrame) showConnectionError(if(onDevice)"This bundled Gritfit page could not open. Try again or update Android System WebView; your saved workspace is preserved." else "Can't reach your Gritfit server. Check Wi-Fi and make sure the server is running.")
             }
             override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
-                if (request.isForMainFrame && response.statusCode >= 400) showConnectionError("Your server returned an error (${response.statusCode}). Try again or check its address.")
+                if (request.isForMainFrame && response.statusCode >= 400) showConnectionError(if(onDevice)"A bundled page is unavailable (${response.statusCode}). Your saved workspace is preserved." else "Your server returned an error (${response.statusCode}). Try again or check its address.")
             }
             override fun onReceivedSslError(view: WebView, handler: android.webkit.SslErrorHandler, error: android.net.http.SslError) {
                 handler.cancel(); showConnectionError("Your server's secure connection could not be verified. Check its HTTPS address and certificate.")
@@ -230,12 +346,14 @@ class FullAppActivity : ComponentActivity() {
             override fun onPermissionRequestCanceled(request: PermissionRequest) { if (mediaPermission == request) mediaPermission = null }
             override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
                 if (!trustedPage()) return false
+                if (params.mode != FileChooserParams.MODE_OPEN) { callback.onReceiveValue(null); return true }
                 filePicker?.onReceiveValue(null); filePicker = callback
+                filePickerJson = params.acceptTypes.any { it == "application/json" || it == ".json" }
                 return try {
-                    val picker = Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("audio/*")
+                    val picker = Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType(if (filePickerJson) "application/json" else "audio/*")
                     val recorder = Intent(android.provider.MediaStore.Audio.Media.RECORD_SOUND_ACTION)
                     val chooser = Intent.createChooser(picker,"Choose your voice recording")
-                    if (recorder.resolveActivity(packageManager) != null) chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS,arrayOf(recorder))
+                    if (!filePickerJson && recorder.resolveActivity(packageManager) != null) chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS,arrayOf(recorder))
                     chooseFile.launch(chooser); true
                 } catch (_: Exception) { filePicker = null; callback.onReceiveValue(null); true }
             }
@@ -243,41 +361,134 @@ class FullAppActivity : ComponentActivity() {
         browser.setDownloadListener { _, _, _, _, _ -> Toast.makeText(this,"Use Gritfit's Export button to save your records on this phone.",Toast.LENGTH_LONG).show() }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
             WebViewCompat.addWebMessageListener(browser,"GritfitAndroid",setOf(server)) { _, message, origin, mainFrame, reply ->
-                if (mainFrame && trustedPage() && ServerPolicy.sameOrigin(server,origin.toString())) handleNative(message.data ?: "",reply)
+                if (mainFrame && trustedPage() && ServerPolicy.sameOrigin(server,origin.toString())) handleNative(message.data ?: "") { reply.postMessage(it) }
             }
-        } else Toast.makeText(this,"Update Android System WebView to connect phone data and save exports. The main app remains available.",Toast.LENGTH_LONG).show()
-        layout.addView(browser,LinearLayout.LayoutParams(-1,0,1f)); setContentView(layout); browser.loadUrl("$server/#$route")
+        } else if (!onDevice) Toast.makeText(this,"Update Android System WebView to connect phone data and save exports. The main app remains available.",Toast.LENGTH_LONG).show()
+        layout.addView(browser,LinearLayout.LayoutParams(-1,0,1f)); setContentView(layout); browser.loadUrl(appAddress(route))
     }
 
     private fun showConnectionError(message: String) {
         nativeToolbar?.visibility = View.VISIBLE
         errorText.text = message; errorPanel.visibility = View.VISIBLE; web?.visibility = View.GONE; progress.visibility = View.GONE
     }
+    private fun showWebViewUpdate() {
+        web?.apply{stopLoading();destroy()};web=null
+        val layout=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(px(24),px(40),px(24),px(24));setBackgroundColor(Color.WHITE)}
+        insets(layout)
+        layout.addView(TextView(this).apply{text="Update Android System WebView";textSize=25f;setTextColor(Color.rgb(23,26,28))})
+        layout.addView(TextView(this).apply{text="This Android phone's web component is too old for Gritfit's secure local connection. Update Android System WebView or Chrome through Google Play, then reopen Gritfit. Your saved records are preserved.";textSize=16f;setPadding(0,px(20),0,px(20))})
+        layout.addView(Button(this).apply{text="Open Android System WebView in Google Play";setOnClickListener{
+            runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("market://details?id=com.google.android.webview")))}
+                .onFailure{runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://play.google.com/store/apps/details?id=com.google.android.webview")))}}
+        }})
+        layout.addView(Button(this).apply{text="Try again after updating";setOnClickListener{openApp(WorkspaceMode.ORIGIN,"today")}})
+        setContentView(ScrollView(this).apply{addView(layout)})
+    }
+    private fun localResponse(status: Int, body: JSONObject): WebResourceResponse = WebResourceResponse(
+        "application/json","UTF-8",status,if (status in 200..299) "OK" else "Error",
+        mapOf("Cache-Control" to "no-store","X-Content-Type-Options" to "nosniff"),ByteArrayInputStream(body.toString().toByteArray(Charsets.UTF_8)))
+    private fun localApiResource(request: WebResourceRequest): WebResourceResponse = try {
+        if (request.method != "GET") localResponse(405,JSONObject().put("detail","Use the local app connection for this action."))
+        else {
+            val result = LocalWorkspace(this).request(request.url.path.orEmpty().removePrefix("/api"))
+            val status = result.getInt("status"); val body = result.optJSONObject("body") ?: JSONObject()
+            val encoded = body.optString("base64",body.optString("audio_base64"))
+            if (status in 200..299 && request.url.path == "/api/voice" && encoded.isNotEmpty())
+                WebResourceResponse(body.optString("mime","audio/wav"),null,200,"OK",mapOf("Cache-Control" to "no-store"),ByteArrayInputStream(Base64.decode(encoded,Base64.DEFAULT)))
+            else localResponse(status,body)
+        }
+    } catch (_: Exception) { localResponse(503,JSONObject().put("detail","Your phone workspace could not be opened. Its saved data has been preserved.")) }
+    private fun selectedFileAllowed(uri: Uri, json: Boolean): Boolean = runCatching {
+        val provider = uri.authority?.let { packageManager.resolveContentProvider(it,0) }
+        val mime = contentResolver.getType(uri)
+        var size: Long? = null
+        var name: String? = null
+        contentResolver.query(uri,arrayOf(OpenableColumns.SIZE,OpenableColumns.DISPLAY_NAME),null,null,null)?.use { cursor ->
+            val column = cursor.getColumnIndex(OpenableColumns.SIZE)
+            val title = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (cursor.moveToFirst()) {
+                if (column >= 0 && !cursor.isNull(column)) size = cursor.getLong(column).takeIf { it >= 0 }
+                if (title >= 0 && !cursor.isNull(title)) name = cursor.getString(title)
+            }
+        }
+        if (json) AudioUploadPolicy.acceptsBackup(uri.scheme,mime,name,size,provider?.applicationInfo?.uid,Process.myUid())
+        else AudioUploadPolicy.accepts(uri.scheme,mime,size,provider?.applicationInfo?.uid,Process.myUid())
+    }.getOrDefault(false)
     private fun trustedPage() = web?.url?.let { ServerPolicy.sameOrigin(server,it) } == true
-    private fun respond(reply: JavaScriptReplyProxy, id: String, result: JSONObject?, error: String? = null) {
+    private fun respond(reply: AppReply, id: String, result: JSONObject?, error: String? = null) {
         if (!trustedPage()) return
         val response = JSONObject().put("id",id).put("ok",error == null)
         if (error == null) response.put("result",result ?: JSONObject()) else response.put("error",error)
-        runCatching { reply.postMessage(response.toString()) }
+        runCatching { reply(response.toString()) }
     }
     private fun nativeStatus(): JSONObject {
-        val paired = DeviceSecrets(this).let { it.baseUrl() == server && it.token().isNotEmpty() }
+        val paired = onDevice || DeviceSecrets(this).let { it.baseUrl() == server && it.token().isNotEmpty() }
         val preferences = getSharedPreferences("gritfit_worker",MODE_PRIVATE)
         return JSONObject().put("platform","android").put("paired",paired).put("server_url",server)
+            .put("mode",if (onDevice) "local" else "server").put("on_device",onDevice)
             .put("usage_permission",UsageCollector.hasPermission(this))
             .put("health_available",HealthConnectClient.getSdkStatus(this) == HealthConnectClient.SDK_AVAILABLE)
             .put("background_sync",preferences.getBoolean("enabled",false)).put("notifications_allowed",ReminderNotifications.allowed(this))
             .put("reminders_enabled",preferences.getBoolean("reminders_enabled",false))
+            .put("speech",coachVoice.status()).put("camera_available",packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY))
+            .put("sms",AccountabilitySms.capability(this))
     }
-    private fun handleNative(raw: String, reply: JavaScriptReplyProxy) {
+    private fun handleNative(raw: String, reply: AppReply) {
         var id = ""
         try {
             require(raw.length <= 8_500_000) { "The request is too large." }
             val request = JSONObject(raw); id = request.getString("id")
             require(id.matches(Regex("[A-Za-z0-9_-]{1,80}"))) { "Invalid request ID." }
             when (request.getString("action")) {
+                "appearance" -> {
+                    val mode=request.optString("mode","system")
+                    require(mode in setOf("light","dark","system")){"Choose light, dark or system appearance."}
+                    getSharedPreferences("gritfit_ui",MODE_PRIVATE).edit().putString("appearance",mode).apply()
+                    applyAppearance(mode);respond(reply,id,JSONObject().put("mode",mode))
+                }
+                "camera_assess" -> {
+                    check(onDevice){"Private photo assessment is available in the phone workspace."}
+                    check(captureRequest==null){"Finish the current camera check-in first."}
+                    val windowId=request.getString("window_id");val activity=ActivityEvidencePolicy.normalize(request.getString("activity"));val phase=request.getString("phase")
+                    require(windowId.matches(Regex("[A-Za-z0-9_-]{1,160}")) && activity in setOf("gym","home","walk","run","custom") && phase in setOf("start","end")){"Choose a current session and activity before capturing."}
+                    captureRequest=CaptureRequest(id,reply,windowId,activity,phase)
+                    try{capturePhoto.launch(Intent(this,CameraAssessmentActivity::class.java).putExtra("window_id",windowId).putExtra("activity",activity).putExtra("phase",phase))}
+                    catch(e:Exception){captureRequest=null;throw e}
+                }
+                "speech_start" -> {
+                    check(speechPermissionReply==null && mediaPermission==null){"Finish the current microphone request first."}
+                    if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED){coachVoice.start();respond(reply,id,JSONObject().put("listening",true))}
+                    else{speechPermissionReply=id to reply;microphone.launch(Manifest.permission.RECORD_AUDIO)}
+                }
+                "speech_stop" -> {coachVoice.stop();respond(reply,id,JSONObject().put("stopped",true))}
+                "speak" -> {
+                    val gender=request.optString("voice_gender","female").lowercase();val style=request.optString("voice_style","warm").lowercase()
+                    require(gender in setOf("male","female") && style in setOf("warm","energetic")){"Choose a supported voice preference."}
+                    getSharedPreferences("gritfit_voice",MODE_PRIVATE).edit().putString("gender",gender).putString("style",style).apply()
+                    coachVoice.speak(request.getString("text"),gender,style){ result,error -> respond(reply,id,result,error) }
+                }
+                "stop_speaking" -> {coachVoice.stopSpeaking();respond(reply,id,JSONObject().put("stopped",true))}
+                "sms_setup" -> {check(onDevice){"Friend SMS is available in the phone workspace."};startActivity(Intent(this,SmsSetupActivity::class.java));respond(reply,id,AccountabilitySms.capability(this))}
+                "sms_process" -> {
+                    check(onDevice){"Friend SMS is available in the phone workspace."}
+                    lifecycleScope.launch {try {val count=withContext(Dispatchers.IO){AccountabilitySms.process(this@FullAppActivity)};respond(reply,id,JSONObject().put("attempted",count).put("sms",AccountabilitySms.capability(this@FullAppActivity)))}catch(e:Exception){if(e is CancellationException)throw e;respond(reply,id,null,e.message ?: "SMS channel is not ready.")}}
+                }
+                "api" -> {
+                    check(onDevice) { "Local workspace access is unavailable in server mode." }
+                    lifecycleScope.launch {
+                        try {
+                            val result = withContext(Dispatchers.IO) { LocalWorkspace(this@FullAppActivity).request(request,false) }
+                            if(result.getInt("status") in 200..299 && request.optString("path") in setOf("/account","/account/reset","/import")){BackgroundWork.forget(this@FullAppActivity);coachVoice.stop();coachVoice.stopSpeaking()}
+                            respond(reply,id,result)
+                        } catch (error: Exception) {
+                            if (error is CancellationException) throw error
+                            respond(reply,id,null,error.message ?: "Your phone workspace could not be opened.")
+                        }
+                    }
+                }
                 "status" -> respond(reply,id,nativeStatus())
                 "pair" -> {
+                    check(!onDevice) { "This phone workspace needs no pairing token." }
                     val token = request.getString("token")
                     require(token.matches(Regex("[A-Za-z0-9_-]{32,200}"))) { "Invalid pairing token." }
                     if (DeviceSecrets(this).token().isNotEmpty()) BackgroundWork.forget(this)
@@ -287,7 +498,7 @@ class FullAppActivity : ComponentActivity() {
                 }
                 "sync" -> lifecycleScope.launch {
                     try {
-                        check(DeviceSecrets(this@FullAppActivity).baseUrl() == server) { "Connect this phone to the current server first." }
+                        check(onDevice || DeviceSecrets(this@FullAppActivity).baseUrl() == server) { "Connect this phone to the current server first." }
                         val summary = withContext(Dispatchers.IO) { CompanionSync(this@FullAppActivity).run(true) }
                         respond(reply,id,JSONObject().put("summary",summary))
                     } catch (e: Exception) {
@@ -331,9 +542,11 @@ class FullAppActivity : ComponentActivity() {
         if (UsageCollector.hasPermission(this)) DeviceSecrets(this).startObserving() else DeviceSecrets(this).stopObserving()
         BackgroundWork.refreshReminders(this)
     }
-    override fun onPause() { web?.onPause(); CookieManager.getInstance().flush(); super.onPause() }
+    override fun onPause() { coachVoice.stop();coachVoice.stopSpeaking();web?.onPause(); CookieManager.getInstance().flush(); super.onPause() }
     override fun onDestroy() {
+        localPort?.close(); localPort = null
         mediaPermission?.deny(); filePicker?.onReceiveValue(null)
+        coachVoice.close();captureRequest=null;speechPermissionReply=null
         web?.apply { stopLoading(); destroy() }; web = null; super.onDestroy()
     }
 }

@@ -27,11 +27,16 @@ object OfflineReminderVoice {
             } == true
             if (!initialized) return@withContext
             val tts = engine ?: return@withContext
-            val offline = tts.voices?.filter { !it.isNetworkConnectionRequired }
-                ?.firstOrNull { it.locale.language == Locale.getDefault().language }
-                ?: tts.voices?.firstOrNull { !it.isNetworkConnectionRequired && it.locale.language == "en" }
-                ?: return@withContext
+            val preferences=context.getSharedPreferences("gritfit_voice",Context.MODE_PRIVATE)
+            val gender=preferences.getString("gender","female")
+            val candidates=tts.voices?.filter { !it.isNetworkConnectionRequired && it.locale.language=="en" }.orEmpty()
+            val offline=candidates.firstOrNull {
+                val name=it.name.lowercase();if(gender=="female")name.contains("female")else name.contains("male")&&!name.contains("female")
+            } ?: candidates.sortedByDescending { it.quality }.firstOrNull() ?: return@withContext
             if (tts.setVoice(offline) != TextToSpeech.SUCCESS) return@withContext
+            val energetic=preferences.getString("style","warm")=="energetic"
+            tts.setSpeechRate(if(energetic)1.05f else .88f)
+            tts.setPitch(if(energetic)1.06f else .98f)
             withTimeoutOrNull(20000) {
                 suspendCancellableCoroutine<Unit> { continuation ->
                     val completed = AtomicBoolean(false)

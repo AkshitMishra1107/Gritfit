@@ -66,16 +66,18 @@ class DeviceSettingsActivity : ComponentActivity() {
             })
         }
         text("Your phone, your choice.", 27f)
-        text(if (secrets.token().isEmpty()) "Not connected. Open Connections in Gritfit and choose Connect this Android phone."
-            else "Connected to ${secrets.baseUrl()}. Revoke the device in Connections to stop server access.")
+        val local = WorkspaceMode.local(this)
+        text(if (local) "Your plan lives privately on this phone. No server address or pairing token is needed."
+            else if (secrets.token().isEmpty()) "Not connected. Open Phone & apps in Gritfit and choose Connect this phone."
+            else "Connected to ${secrets.baseUrl()}. Revoke the device in Phone & apps to stop server access.")
         status = text("No data sync has been requested on this screen.")
         button("Allow app usage access") { startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
-        button("Allow Health Connect exercise access") {
+        if(!local)button("Allow Health Connect exercise access") {
             if (HealthConnectClient.getSdkStatus(this) == HealthConnectClient.SDK_AVAILABLE) {
                 requestHealth.launch(setOf(HealthPermission.getReadPermission(ExerciseSessionRecord::class)))
             } else status.text = "Install or update Health Connect first. On Android 14+, find it in Settings."
         }
-        button("Sync usage & exercise now") {
+        button(if(local)"Sync permitted app-usage totals" else "Sync usage & exercise now") {
             status.text = "Syncing only scheduled windows…"
             lifecycleScope.launch {
                 status.text = try { withContext(Dispatchers.IO) { CompanionSync(this@DeviceSettingsActivity).run(true) } }
@@ -95,12 +97,12 @@ class DeviceSettingsActivity : ComponentActivity() {
             }
         }
         toggle("Read reminders aloud with the phone's voice", "voice_reminders")
-        text("Spoken reminders use an installed offline Android voice, not a clone. They may be heard by people nearby. They respect silent mode and 9 PM–8 AM quiet hours. Android can delay background work; a reachable Gritfit server is required. No paid voice, calling or messaging service is used.", 14f)
+        text("Spoken reminders use an installed offline Android voice. They may be heard by people nearby. They respect silent mode and 9 PM–8 AM quiet hours. Android can delay background work. Phone reminders work without internet; optional server mode needs its host to be reachable.", 14f)
         button("Android notification settings") {
             startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
         }
-        button("Forget connection on this phone") {
-            BackgroundWork.forget(this); status.text = "Connection removed. Also revoke this device in Gritfit Connections."
+        button(if (local) "Turn off phone sync & reminders" else "Forget connection on this phone") {
+            BackgroundWork.forget(this); status.text = if (local) "Phone sync and reminders are off. Your saved plan is still on this phone." else "Connection removed. Also revoke this device in Gritfit Phone & apps."
         }
         button("Read data & permission details") { startActivity(Intent(this, PrivacyActivity::class.java)) }
         button("Return to Gritfit") { finish() }
