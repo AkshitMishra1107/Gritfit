@@ -4,6 +4,7 @@ __pycache__/
 .voice-venv/
 .voice-models/
 .tools/
+dist/
 .env
 .env.*
 !.env.example
