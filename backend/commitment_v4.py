@@ -52,6 +52,7 @@ def body(w, now):
 def public_state(s):
     clean=deepcopy(s)
     for key in ("invite_challenge","closure_challenge","sms_outbox","sms_capability","photo_receipts"):clean.pop(key,None)
+    clean["message_status"] = {item["kind"]: item["status"] for item in s.get("sms_outbox", [])}
     return clean
 
 
@@ -104,7 +105,7 @@ def create(s, p, now):
     cadence = pledge.get("period","weekly")
     if cadence not in {"weekly","monthly"}: raise DomainError("Choose weekly or monthly.")
     phone = text(pledge.get("recipient_phone", ""),0,24)
-    if phone and not re.fullmatch(r"\+[1-9][0-9]{6,14}",phone): raise DomainError("Enter the friend's full number with country code, such as +91 followed by the number.")
+    if phone and not re.fullmatch(r"\+[1-9][0-9]{7,14}",phone): raise DomainError("Enter the friend's full number with country code, such as +91 followed by the number.")
     c = {"schema_version":4,"id":uid(),"status":"active","activity":activity,"photo_context":photo_context,"goal":text(p.get("goal"),3,120),"reason":text(p.get("reason"),8),
          "days":sorted(days),"time":start,"end_time":end,"timezone":str(zone),"duration_minutes":length,"stake":0,"grace_hours":0,
          "allowed_misses":number(p.get("allowed_misses",1),0,30,"Choose an allowed miss count from 0 to 30."),
@@ -116,6 +117,8 @@ def create(s, p, now):
                    "recipient_status":"pending_acceptance" if enabled else "disabled","channel_status":"needs_setup" if enabled else "disabled","verified_recipient":False},
          "created_at":iso(now),"consent_version":"4.0"}
     s["commitment"]=c; s["closure"]={"status":"active"}; s["photo_receipts"]={}; s["pledge_alerts"]=[]; s["sms_outbox"]=[]
+    s.pop("rest",None)
+    s["coach"]={"available":False,"reply":"","proposal":None,"suggested_actions":[]}
     s.pop("invite_challenge",None);s.pop("closure_challenge",None);defaults(s)
     event(s,"commitment.created","A photo-check-in commitment was created. Pledge money stays outside Gritfit.",now)
     schedule(s,now)
@@ -265,9 +268,23 @@ def preferences(s,p):
 def coach(s,p,now):
     words=text(p.get("text"),1,1000);message(s,words,now,"inbound");low=words.lower()
     proposal=None
-    if re.search(r"\b(unwell|sick|feeling low|need rest|ill)\b",low) and not re.search(r"\bnot (unwell|sick|ill)\b",low):
-        reply="Take the rest you need. Shall we protect your next three sessions? They will not count against your pledge."
-        proposal={"id":uid(),"action":"rest","body":{"sessions":3}}
+    c=s["commitment"]
+    name=s["name"].split()[0]
+    next_slot=get_next(w for w in current(s) if w["state"] in {"scheduled","open","in_progress"})
+    slot= time(next_slot["opens_at"]).astimezone(ZoneInfo(c["timezone"])).strftime("%A at %H:%M") if next_slot else None
+    if re.search(r"\b(unwell|sick|feeling low|feel low|need (a )?rest|ill|not (feeling )?well|fever|exhausted|burnt out|injured|under the weather)\b",low) and not re.search(r"\bnot (unwell|sick|ill)\b",low):
+        count=2 if re.search(r"\b(two|2)\b",low) else 3
+        reply=f"Take the rest you need, {name}. Shall we protect your next {count} sessions? They will not count against your pledge."
+        proposal={"id":uid(),"action":"rest","description":f"Protect {count} sessions without notifying your friend","body":{"sessions":count}}
+    elif re.search(r"\b(hi|hello|hey|morning)\b",low) and len(low.split())<=4:
+        reply=f"Hi {name}, it’s {s['preferences']['coach_character'].title()}. " + (f"Your next session is {slot}. How are you feeling about it?" if slot else "How are you feeling today?")
+    elif re.search(r"\b(when|schedule|next session|my plan)\b",low):
+        reply=f"Your next session starts {slot}. Your goal is “{c['goal']}”." if slot else "There’s no upcoming session right now. You can review your schedule in My plan."
+    elif re.search(r"\b(forgot|forget|slept in|overslept)\b",low):
+        reply=f"That happens, {name}. You can turn on a spoken reminder in You. What would help you remember the next one?"
+    elif re.search(r"\b(pledge|stake|allowance)\b",low):
+        p=c["pledge"]
+        reply=(f"Your {p['period']} agreement is ₹{p['amount_rupees']}. It allows {c['allowed_misses']} misses. Protected rest doesn’t count. Gritfit never moves money." if p["enabled"] else "You haven’t set a pledge for this goal.")
     elif any(x in low for x in ("busy","work","study","time")):
         reply="It sounds like the planned time was difficult. Would a specific later slot make the next session easier?"
         c=s.get("commitment") or {};latest=get_next(reversed([w for w in current(s) if time(w["opens_at"])<=now and w["state"] in MISSES|{"awaiting_response","in_progress"}]))
@@ -276,7 +293,9 @@ def coach(s,p,now):
             minutes=usage[-1]["minutes"]
             if minutes>c["duration_minutes"]*c["distraction_threshold_percent"]/100:reply=f"Your phone recorded {minutes} minutes in selected apps during that window. That may include work. Would a different session time help?"
     elif any(x in low for x in ("why","reason","motivat")):reply="Your own reason was: “"+(s.get("commitment") or {}).get("reason","Make time for yourself.")+"”"
-    else:reply="I'm here to understand, not judge. What got in the way: timing, how you felt, or something else? We can move a session or take protected rest."
+    elif re.search(r"\b(missed|skip|couldn.t go|could not go|didn.t go)\b",low):
+        reply=f"Thanks for checking in, {name}. Was it the timing, how you felt, or something else? If the response window is open, we can still move it."
+    else:reply=f"I’m here, {name}. I can help with your next session, your reason for starting, or a break. Which would help most?"
     s["coach"].update(reply=reply,proposal=proposal,suggested_actions=["reschedule","rest","review_plan"]);message(s,reply,now)
 
 
@@ -351,7 +370,10 @@ def prepare_sms(s,kind,now):
     if kind=="closure" and not pledge["verified_recipient"]:raise DomainError("Your friend must accept the invitation before mutual closure can be requested.")
     existing=s.get(kind+"_challenge")
     if existing and not existing.get("used") and time(existing["expires_at"])>now:
-        return
+        latest=get_next(item for item in reversed(s["sms_outbox"]) if item["kind"]==kind)
+        if latest and latest["status"] not in {"failed","cancelled_by_pause","cancelled_before_send"}:return
+    for item in s["sms_outbox"]:
+        if item["kind"]==kind and item["status"] in {"prepared","processing","queued"}:item["status"]="expired"
     code=secrets.token_hex(3).upper()
     challenge={"code":code,"commitment_id":c["id"],"phone":pledge["recipient_phone"],"expires_at":iso(now+timedelta(hours=72)),"used":False}
     s[kind+"_challenge"]=challenge
