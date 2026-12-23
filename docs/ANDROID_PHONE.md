@@ -9,6 +9,12 @@
 
 ## What stays local
 
+### Transfer over the same Wi-Fi
+
+The optional laptop helper shares only the signed APK and stops after two hours. Keep the laptop awake and connect both devices to the same Wi-Fi. Install the free QR generator into the laptop environment with `python -m pip install "qrcode[pil]"`, then run `python scripts/share_apk.py --host YOUR_LAPTOP_WIFI_IPV4`. Scan `dist/gritfit-download-qr.png` on the phone. The printed address is an alternative to scanning. The QR changes each time the helper starts. Windows Firewall or guest Wi-Fi isolation may prevent access. This helper does not change firewall settings.
+
+After installation the laptop can be turned off. A SIM is needed only for the optional SMS agreement. Choose a working default SMS SIM in Android settings if you have two, confirm its included SMS allowance and ask the friend to check their reply costs.
+
 The APK bundles the interface, scheduling rules, coach dialogue, time zones, image labeling, pose detection and equipment classifier. It needs no server login, payment card, API key or laptop. The encrypted workspace uses Android Keystore. A camera check-in uses memory and discards the image. The app keeps assessment outcomes and times. There is no gallery upload. A still photo can suggest activity context but cannot establish effort, duration, identity or whether a picture is being replayed.
 
 The coach is English and rule-based. Tap to talk, then tap to stop. The phone's speech recognizer may require a network connection. Android supplies the available offline speaking voices. Gender is a preference and may fall back to the same voice. Typed chat works when voice services are missing. A proposed change needs confirmation.
