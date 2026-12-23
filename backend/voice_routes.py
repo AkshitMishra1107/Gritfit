@@ -47,7 +47,7 @@ def register_local_voice(app, store, identity, load, body, limit):
             state, now = load(row)
             current = db.execute("SELECT content FROM voice_samples WHERE user_id=?", (user_id,)).fetchone()
             commitment = state.get("commitment") or {}
-            if row["id"] != user_id or not commitment.get("voice_consent") or commitment.get("reason") != reason or state.get("voice_revision") != revision or not current or not secrets.compare_digest(sample_hash, hashlib.sha256(current["content"]).digest()):
+            if row["id"] != user_id or not commitment.get("voice_consent") or commitment.get("reason") != reason or state.get("voice_language", "en-IN") != language or state.get("voice_revision") != revision or not current or not secrets.compare_digest(sample_hash, hashlib.sha256(current["content"]).digest()):
                 raise DomainError("Your recording or consent changed during generation. The generated audio was discarded.")
             metadata = {"engine": "chatterbox-local", "revision": revision, "language": language, "ownership_check": "spoken-challenge"}
             db.execute("INSERT OR REPLACE INTO voice_profiles VALUES(?,?,?,?)", (user_id, json.dumps(metadata), audio, reason))

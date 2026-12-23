@@ -512,7 +512,7 @@ def create_app(db_path=None):
     async def upload_voice(request: Request):
         audio = await request.body()
         mime = request.headers.get("content-type", "").split(";")[0]
-        if mime not in {"audio/webm", "audio/ogg", "audio/mp4", "audio/wav", "audio/mpeg", "audio/aac", "audio/3gpp", "audio/x-wav", "audio/flac"} or not 100 <= len(audio) <= 2_000_000:
+        if mime not in {"audio/webm", "audio/ogg", "audio/mp4", "audio/wav", "audio/mpeg", "audio/aac", "audio/3gpp", "audio/amr", "audio/x-wav", "audio/flac"} or not 100 <= len(audio) <= 2_000_000:
             raise HTTPException(400, "Record an audio clip under 2 MB using a supported browser.")
         def upload(s, now, db, row):
             if not s["commitment"] or not s["commitment"]["voice_consent"]:

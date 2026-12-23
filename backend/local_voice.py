@@ -26,7 +26,7 @@ _inference = threading.BoundedSemaphore(1)
 _FORMATS = {
     "audio/webm": "matroska", "audio/ogg": "ogg", "audio/wav": "wav", "audio/x-wav": "wav",
     "audio/mp4": "mov", "audio/3gpp": "mov", "audio/m4a": "mov", "audio/x-m4a": "mov", "audio/mpeg": "mp3",
-    "audio/mp3": "mp3", "audio/flac": "flac", "audio/aac": "aac",
+    "audio/mp3": "mp3", "audio/flac": "flac", "audio/aac": "aac", "audio/amr": "amr",
 }
 
 
@@ -58,7 +58,7 @@ def local_voice_status(config=None):
         marker = cache / ("ready-" + language + ".json")
         try:
             data = json.loads(marker.read_text(encoding="utf-8")) if marker.stat().st_size <= 2048 else {}
-            if data.get("engine") == "chatterbox" and data.get("language") == language and data.get("prepared") is True:
+            if isinstance(data, dict) and data.get("engine") == "chatterbox" and data.get("language") == language and data.get("prepared") is True:
                 languages.append(locale)
         except (OSError, ValueError):
             pass
@@ -138,9 +138,16 @@ def _reference_wav(audio, mime):
 def _worker_environment(config):
     # The model worker needs OS/Python runtime settings, not payment, messaging,
     # cloud or other inherited credentials. Ignore provider/tunnel configuration.
-    env = {key: value for key, value in os.environ.items() if not any(part in key.upper() for part in (
-        "TOKEN", "SECRET", "PASSWORD", "API_KEY", "ANTHROPIC", "GNANI", "PINELABS", "TWILIO", "WHATSAPP"))
-        and not key.upper().startswith("GRITFIT_")}
+    runtime_keys = {
+        "PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP", "TMPDIR",
+        "HOME", "HOMEDRIVE", "HOMEPATH", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
+        "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "COMMONPROGRAMFILES",
+        "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "PROCESSOR_IDENTIFIER",
+        "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "CUDA_PATH", "CUDA_HOME", "CUDA_VISIBLE_DEVICES",
+        "OMP_NUM_THREADS", "MKL_NUM_THREADS", "LANG", "LC_ALL", "TZ",
+        "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE",
+    }
+    env = {key: value for key, value in os.environ.items() if key.upper() in runtime_keys}
     cache = _cache(config)
     allow = str(config.get("GRITFIT_LOCAL_VOICE_ALLOW_DOWNLOAD", "")).lower() == "true"
     env.update({"HF_HOME": str(cache / "huggingface"), "HF_HUB_CACHE": str(cache / "huggingface" / "hub"),
@@ -193,6 +200,8 @@ def clone_reason(audio, mime, reason, expected_reason, *, language="en-IN", owne
             try:
                 result = json.loads(completed.stdout) if len(completed.stdout) <= 4096 else {}
             except (ValueError, UnicodeDecodeError):
+                result = {}
+            if not isinstance(result, dict):
                 result = {}
             if completed.returncode != 0 or result.get("ok") is not True:
                 if result.get("code") == "ownership_phrase_not_found":
