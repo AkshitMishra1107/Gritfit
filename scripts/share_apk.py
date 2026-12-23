@@ -31,7 +31,7 @@ def main():
             self.download(True)
 
         def download(self, body):
-            if self.path != path:
+            if self.path not in (path, '/gritfit.apk'):
                 self.send_error(404)
                 return
             with apk.open('rb') as source:
