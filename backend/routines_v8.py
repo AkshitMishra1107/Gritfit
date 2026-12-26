@@ -863,7 +863,10 @@ def restore(w,backup,now):
     clean['preferences']['usage_consent']=False
     mapping={}
     for raw in source['routines']:
-        routine(clean,{**raw,'id':None},now);r=clean['routines'][-1];mapping[raw['id']]=r['id'];r['archived']=raw.get('archived') is True
+        if not isinstance(raw,dict):raise DomainError('Invalid backed-up routine.')
+        original_id=text(raw.get('id'),1,80)
+        if original_id in mapping:raise DomainError('Duplicate routine identifier in backup.')
+        routine(clean,{**raw,'id':None},now);r=clean['routines'][-1];mapping[original_id]=r['id'];r['archived']=raw.get('archived') is True
     seen=set()
     for raw in source['sessions']:
         identifier=text(raw.get('id'),1,80)
@@ -873,10 +876,40 @@ def restore(w,backup,now):
         x=new_session(r,start,end,now);x.update(id=identifier,state=raw['state'],original_opens_at=iso(stamp(raw['original_opens_at'])),completion_source='imported' if raw['state']=='completed' else None,verified_at=iso(stamp(raw['verified_at'])) if raw.get('verified_at') else None)
         if x['state']=='completed' and not x['verified_at']:raise DomainError('Completed imported sessions need a recorded date.')
         clean['sessions'].append(x)
+    rest=source.get('rest')
+    if rest is not None:
+        if not isinstance(rest,dict):raise DomainError('Invalid backed-up protected rest.')
+        def scoped_ids(value,known,label):
+            if not isinstance(value,list) or len(value)>len(known) or any(not isinstance(item,str) or item not in known for item in value) or len(set(value))!=len(value):
+                raise DomainError('Invalid '+label+' in backed-up protected rest.')
+            return value
+        def rest_scope(value):
+            if value is None:return None
+            return [mapping[item] for item in scoped_ids(value,mapping,'routine scope')]
+        def rest_date(value):
+            if value is None:return None
+            if not isinstance(value,str) or len(value)!=10:raise DomainError('Invalid protected-rest end date.')
+            try:return date.fromisoformat(value).isoformat()
+            except ValueError:raise DomainError('Invalid protected-rest end date.') from None
+        identifiers=scoped_ids(rest.get('session_ids',[]),seen,'sessions')
+        if any(find(clean['sessions'],item)['state']!='rest' for item in identifiers):raise DomainError('Protected-rest references must identify protected sessions.')
+        protections=rest.get('protections',[])
+        if not isinstance(protections,list) or len(protections)>20000:raise DomainError('Invalid protected-rest scopes.')
+        safe_protections=[]
+        for item in protections:
+            if not isinstance(item,dict):raise DomainError('Invalid protected-rest scope.')
+            safe_protections.append({'routine_ids':rest_scope(item.get('routine_ids')),'until_date':rest_date(item.get('until_date')),'created_at':iso(stamp(item.get('created_at')))})
+        clean['rest']={'active':True,'session_ids':list(identifiers),'routine_ids':rest_scope(rest.get('routine_ids')),'until_date':rest_date(rest.get('until_date')),'created_at':iso(stamp(rest.get('created_at'))),'protections':safe_protections}
     # Historical accepted terms/ledger are descriptive only after restore.
     clean['migration']={'imported':True,'message':'History restored. Recreate agreements and obtain fresh friend acceptance. Imported check-ins are descriptive records.'}
     safe_group_keys={'id','name','routine_ids','allowed_misses','amount_rupees','period','recipient_name','recipient_phone','version','timezone','recipient_status','status'}
-    clean['migration']['agreement_history']=[{k:deepcopy(v) for k,v in raw.items() if k in safe_group_keys} for raw in source['agreements'] if isinstance(raw,dict)]
+    agreement_ids=set()
+    for raw in source['agreements']:
+        if not isinstance(raw,dict):raise DomainError('Invalid backed-up agreement.')
+        identifier=text(raw.get('id'),1,80)
+        if identifier in agreement_ids:raise DomainError('Duplicate agreement identifier in backup.')
+        agreement_ids.add(identifier)
+    clean['migration']['agreement_history']=[{k:deepcopy(v) for k,v in raw.items() if k in safe_group_keys} for raw in source['agreements']]
     for g in clean['migration']['agreement_history']:
         g.pop('challenges',None);g.pop('challenge',None)
         g.update(recipient_status='pending',status='imported_history')
