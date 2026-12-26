@@ -11,7 +11,8 @@ originals = ROOT / '.tools/coach-audio-source'
 audio = ROOT / 'docs/planning/assets/coach-audition/audio'
 originals.mkdir(parents=True, exist_ok=True)
 audio.mkdir(parents=True, exist_ok=True)
-for take in json.loads((ROOT / '.tools/sound-receipts.json').read_text()):
+receipt_file = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / '.tools/sound-receipts.json'
+for take in json.loads(receipt_file.read_text()):
     for link in take['links']:
         result = subprocess.run([sys.executable, '-I', str(helper)], cwd=originals,
                                 input=json.dumps(link)+'\n', encoding='utf-8',

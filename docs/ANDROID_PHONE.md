@@ -3,11 +3,19 @@
 ## Install and try your first session
 
 1. Copy only the signed `dist/gritfit.apk` to your ARM Android 9 or newer phone. Open it in Files. If Android asks, allow that file manager to install this package, then turn the permission back off. An older debug build may have a different signature. Export anything you need before removing it. A server profile and a standalone profile are separate.
-2. Enter a name, choose Bumi, Pip or Nori, and select an English voice and delivery. Choose the activity, write a goal and reason, then pick your days and local start and end times. For a quick test choose today and a window that includes the current time. You can leave the pledge off.
-3. Swipe the date strip or tap a day on **Today**. Use the calendar for a larger jump. Take a fresh start photo, do the session, then capture the end. There is no timer. At the gym, frame a dumbbell or barbell. At home, include a clear exercise pose. Outdoors, include your shoes and the path. Respect other people's privacy.
-4. **My plan** shows the schedule, reason, pledge and rest controls. **Progress** shows recorded history. **You** controls the coach, speech, light or dark appearance, reduced motion, usage access, reminders and backups.
+2. Enter your name without signup. In **My plan**, add a scheduled or flexible routine. You can review an editable suggestion from a short English description or use the form. Choose the activity, goal, reason, days and local times. Create separate routines for different activities. Leave the pledge off for the first trial.
+3. Swipe the curved date strip or tap a day on **Today**. Use the calendar for a larger jump. Personal activities offer **Done** and **Undo**. Photo-based pledged sessions use fresh in-app start and end photos. There is no compulsory timer. At the gym, frame equipment without including other people. At home, include a clear exercise pose. Outdoors, include your shoes and the path.
+4. **My plan** contains visible routine and schedule editors, agreement details and protected rest. Preview a one-session or repeating schedule change before applying it. Existing history and accepted obligations are preserved. **Progress** shows one cell per actual day of the selected month with routine and pledge filters. **You** controls the coach, actual installed voice selection, appearance, reduced motion, usage access, reminders and backups.
 
 ## What stays local
+
+### Copy by USB to the Huawei P20 Lite
+
+Connect the phone with a data-capable USB cable, unlock it and choose File transfer on the phone. Copy `dist/gritfit-0.8.0.apk` into its Download folder using Windows File Explorer. Open the APK from the phone's Files app. USB debugging is not needed for this method. Keep an existing signed installation and install this as an update when Android offers that option. If Android reports a signature conflict, export the old app's records before considering removal.
+
+For the first trial, set up a personal activity, use Done and Undo, edit its schedule, and preview an actual available voice in You. Then test a camera check-in and a test reminder. A SIM is only needed when testing SMS with a consenting recipient. There is no server to keep running after copying the APK.
+
+On Huawei, if a reminder works with the app open but arrives late after locking the phone, review **App launch** in Settings or Phone Manager. Manage Gritfit manually and check its Auto-launch, Secondary launch and Run in background switches. Test again with the screen locked. Names can vary by EMUI version. These controls follow [Huawei's background-protection guidance](https://consumer.huawei.com/en/support/content/en-us15850065/); they do not guarantee delivery.
 
 ### Transfer over the same Wi-Fi
 
@@ -17,7 +25,9 @@ After installation the laptop can be turned off. A SIM is needed only for the op
 
 The APK bundles the interface, scheduling rules, coach dialogue, time zones, image labeling, pose detection and equipment classifier. It needs no server login, payment card, API key or laptop. The encrypted workspace uses Android Keystore. A camera check-in uses memory and discards the image. The app keeps assessment outcomes and times. There is no gallery upload. A still photo can suggest activity context but cannot establish effort, duration, identity or whether a picture is being replayed.
 
-The coach is English and rule-based. Tap to talk, then tap to stop. The phone's speech recognizer may require a network connection. Android supplies the available offline speaking voices. Gender is a preference and may fall back to the same voice. Typed chat works when voice services are missing. A proposed change needs confirmation.
+The coach is English and rule-based. A small conversation panel expands without losing its context or transcript. Tap to talk, then tap to stop. The phone's speech recognizer may require a network connection. Android supplies the available offline speaking voices. Preview and select an actual installed voice in **You**. Android does not reliably identify voice gender. If a requested voice cannot be identified or is no longer installed, the app explains this rather than silently substituting it. Typed chat remains available. A proposed plan change needs confirmation.
+
+The requested natural Indian-English Gnani voice is not bundled or approved. After the newer model failed, the signed-in studio generated a Shlok audition with Timbre v2.5. It is saved locally for owner review. This is not a working phone-side Gnani connection. Essential app use has no Gnani or AWS dependency, and no paid service is enabled.
 
 Use **You → Backup & privacy** to save a readable JSON file privately. Restoring replaces the phone workspace and requires fresh friend setup. Keep exports away from GitHub and shared drives. Removing the app can remove access to local data.
 
@@ -26,13 +36,17 @@ Use **You → Backup & privacy** to save a readable JSON file privately. Restori
 - Respond during the chosen period after the scheduled window. Give a private reason, choose a later slot today, move to an available day in the next seven days, skip or take protected rest. Moves retain the original session identity and are limited by your plan.
 - An uncertain image remains unverified. You can retry during review. The first uncertain assessment opens a 24-hour review window. An unresolved review does not produce an automatic missed-session charge or friend alert.
 - A confirmed skip or an unanswered missed session uses the weekly or monthly allowance. Two consecutive actual misses can prompt the coach. Optional complete usage information may help discuss timing. App use cannot establish what someone was doing or why.
-- Protected rest excludes the chosen sessions from accountability. No health detail is sent. Reminder jobs are periodic and Android may delay them. Enable notifications and reminders in the phone controls.
+- Protected rest excludes the chosen sessions from accountability. There is no illness quota and no automatic rest-count message to the friend. Reminders use device scheduling with a background fallback, quiet hours and permission checks. Android may still delay them. Use **You → Send a test reminder** and review the phone's reminder settings.
 
 ## Optional agreement by SMS
 
 Enter your friend's number with country code and agree on the amount, allowance and period. Use **My plan → Review alert status** for SIM setup and the invitation. Enable SMS only with included texts on the chosen SIM. Confirm your friend's reply costs separately. The app requests permission to send and receive new SMS. It does not request SMS history. Your friend needs no app.
 
-Your friend replies with the exact JOIN command shown in the invitation. Once accepted, exceeding the allowance can send a missed-session summary. Money stays between you and your friend. Request closure in the app and ask the same friend to reply with the CLOSE command. Codes expire after 72 hours. Delivery depends on the SIM, permissions, carrier and background execution. Uninstalling or resetting cannot confirm closure or reliably notify a friend.
+Your friend replies with the exact JOIN command shown in the invitation. The full terms may require up to six SMS parts, shown before enabling sending. Choose shared or separate allowances, a weekly or monthly period, and the amount for each additional eligible miss. For example, four eligible misses with an allowance of two and ₹500 per additional miss adds ₹1,000.
+
+Each financial alert is held for five minutes with a cancellation control. Cancelling an unsent message does not correct a session outcome. Correct the outcome separately if it is wrong. Unknown delivery is not automatically retried. Optional positive summaries require agreement consent. A gym that prohibits photos can use friend attestation only if this fallback was agreed in advance. It is labelled separately from photo assessment.
+
+Money stays between you and your friend. An optional UPI address and **Settle up** open a payment app after confirmation. Returning from that app is not bank verification. Any external payment record is self-reported. Request closure in Gritfit and ask the same friend to reply with the CLOSE command. The friend can opt out using the invitation's STOP command. Codes expire after 72 hours. Delivery depends on the SIM, permissions, carrier and background execution. Uninstalling or resetting cannot confirm closure or reliably notify a friend.
 
 ## Rebuild and verify
 
@@ -54,7 +68,17 @@ The build downloads a checksum-pinned [EfficientNet-Lite0 model](https://ai.goog
 
 On Windows the release identity is in `%LOCALAPPDATA%\Gritfit\signing`, outside the checkout. Back it up privately. Losing it prevents compatible signed updates. Never share the signing directory, password, local database or exported user data.
 
-## Verification for 0.4.0
+## Verification for 0.8.0
+
+The final rules run passed 348 Python tests. The native run passed 35 JVM tests and all seven Android 9 emulator tests with no skipped tests. An additional packaged-UI run passed the regression that holds a coach reply, closes the conversation with Android Back and confirms that no delayed speech starts.
+
+Sixteen browser interaction checks passed with no JavaScript errors, including fresh setup, editable description drafts, mixed routines, two same-day slots, preview/apply, Done/Undo, exact month dates, notification routing, retained coach context, audio-level states, reduced motion, dark appearance and 360-pixel layout. A later browser rerun was blocked because Windows could not start Chrome or Brave under resource pressure. The final delayed-reply fix was therefore verified in the actual packaged Android UI instead.
+
+The signed APK is `dist/gritfit-0.8.0.apk`, also copied to `dist/gritfit.apk`. It identifies itself as version 0.8.0, code 8, requires Android API 28 or newer and contains ARM64 and ARMv7 runtimes. Its signature and packaged source hashes, coaches, local rules, timezone data and offline models passed inspection. The previous APK is preserved locally as `dist/gritfit-before-008.apk`. Publisher credentials remain outside the repository.
+
+The local tests made no carrier SMS send or payment. Actual camera accuracy, voice quality, microphone recognition, Huawei background behaviour and two-way multipart SMS remain physical-phone acceptance checks. The Gnani auditions are separate local review files, not the APK's live speaking engine. See [the complete build review](planning/iteration-008-build-review.md) for implemented behaviour and remaining gaps.
+
+## Historical verification for 0.4.0
 
 The local run passed 295 Python tests, 5 interface tests, 28 Android unit tests and 4 Android 9 emulator tests. The emulator ran the x86_64 debug build. Checks covered setup, navigation, a coach conversation, dark mode, reading the encrypted workspace, handling damaged data, and rejecting a blank image with the bundled models.
 

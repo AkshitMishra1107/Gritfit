@@ -6,6 +6,8 @@ Gritfit is a recovery-first fitness commitment app. It helps someone set a routi
 
 The standalone Android 9+ app is the primary phone experience. The [Android guide](docs/ANDROID_PHONE.md) covers installation, camera check-ins, voice, commitments, SMS, backups, testing and private signing. The APK runs on the phone without a server. The optional website below is a separate earlier experience.
 
+The connected Android rebuild is version 0.8.0. Its [implementation and review record](docs/planning/iteration-008-build-review.md) documents the four sections, mixed routines, schedule editing, photo/recovery flows, protected rest and consent-bound SMS agreements. Natural Gnani voice integration and physical-phone acceptance remain open. Source checkpoints are local; publication is deferred to the owner.
+
 ## Optional server and web app
 
 - Responsive web app with local accounts, a clearly isolated demo, onboarding, commitments, schedules, timed sessions, an in-app recovery coach, activity history, settings, data export, and account deletion.
@@ -60,9 +62,9 @@ For a short presentation script, see [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md).
 
 To show the running app through a temporary public link without a card, run `.\share-demo.ps1` on Windows, or `python scripts/share_demo.py` with `cloudflared` installed. It uses a separate test database and prints a shareable HTTPS link. Keep the laptop awake and command running during the demonstration. See [docs/HOSTING.md](docs/HOSTING.md). The Vercel preview remains optional and requires Vercel sign-in; Render is not being used because the owner declined its card-verification step.
 
-## Android companion
+## Optional server-connected companion mode
 
-The native Android app source is in `android/`. It pairs to a Gritfit account and can collect app-usage totals and Health Connect exercise sessions only after the user grants those permissions. The Android project builds a debug APK and runs its JVM unit tests in GitHub Actions. Download the `gritfit-android-debug` artifact from a successful workflow run, or build locally with JDK 17, Android SDK 36, and Gradle 8.11.1:
+The native Android source is in `android/`. The primary APK opens its standalone local experience. The earlier server-connected companion code can pair to a Gritfit account and collect app-usage totals and Health Connect exercise sessions only after permissions. These are separate modes. The Android project builds a debug APK and runs its JVM unit tests in GitHub Actions. Download the `gritfit-android-debug` artifact from a successful workflow run, or build locally with JDK 17, Android SDK 36, and Gradle 8.11.1:
 
 ```sh
 gradle -p android :app:assembleDebug :app:testDebugUnitTest --no-daemon

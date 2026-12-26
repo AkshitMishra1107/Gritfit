@@ -1,0 +1,22 @@
+{
+  "example_records": true,
+  "checks": [
+    "Welcome and profile",
+    "Bounded parser returns editable drafts",
+    "Edit parsed routine and confirm",
+    "Existing routine metadata edits preserve its schedule",
+    "Create and edit optional agreement; acceptance remains pending",
+    "Protected rest and explicit return plan",
+    "Schedule preview does not mutate, apply updates",
+    "Two same-day slots survive reopening and metadata edits",
+    "Selected date is centred at the low point of the U",
+    "Quick personal Done and undo",
+    "One cell for every actual month date",
+    "Notification hash opens selected session move",
+    "Coach expansion preserves context and transcript DOM",
+    "Audio level preserves speaking state, interruption clears pose, reduced motion stops movement",
+    "Saved dark appearance",
+    "360px width without page overflow"
+  ],
+  "errors": []
+}
