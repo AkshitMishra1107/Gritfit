@@ -66,6 +66,9 @@ def _audio(encoded, mime):
 
 def _state_body(workspace, now):
     profile, state = workspace["profile"], workspace["state"]
+    if state.get("experience_v8"):
+        from . import routines_v8
+        return routines_v8.body(workspace, now)
     v4.defaults(state)
     if (state.get("commitment") or {}).get("schema_version") == 4:
         return v4.body(workspace, now)
@@ -316,6 +319,9 @@ def _dispatch(workspace, request, now):
     payload = request.get("body", {})
     if not isinstance(payload, dict):
         raise DomainError("Request fields must be an object.")
+    if path == "/v8/import" and method == "POST":
+        from . import routines_v8
+        return routines_v8.dispatch(workspace, {**request, "path": path}, now)
     if method == "POST" and path == "/auth/local":
         name = _name(payload.get("name"))
         if workspace.get("profile"):
@@ -339,6 +345,17 @@ def _dispatch(workspace, request, now):
     state = workspace["state"]
     if path.startswith("/device/") and request.get("native") is not True:
         raise ApiError(403, "This action requires Android's native device permissions.")
+    if path.startswith("/v8/") or state.get("experience_v8"):
+        from . import routines_v8
+        aliases = {"/state": "/v8/state", "/settings": "/v8/settings",
+                   "/messages": "/v8/coach", "/export": "/v8/export",
+                   "/account": "/v8/account", "/account/reset": "/v8/account"}
+        if path == "/privacy":
+            return {"free_only": True, "on_device": True, "photo_retention": "No photo bytes are retained in your history or backup.",
+                    "recording": "Voice recognition uses your chosen phone speech service. App voices are separate from your recordings."}
+        if path in {"/integrations", "/devices"}:
+            return {"providers": [], "devices": [], "free_only": True, "on_device": True}
+        return routines_v8.dispatch(workspace, {**request, "path": aliases.get(path, path)}, now)
     if ((state.get("commitment") or {}).get("schema_version") == 4
             or path == "/commitment" and "activity" in payload
             or path == "/settings" and any(k in payload for k in v4.PREFS)):
@@ -455,7 +472,11 @@ def handle(workspace_json, request_json, now_iso):
         now = _time(now_iso)
         if workspace.get("profile"):
             _expire_voice(workspace, now)
-            if (workspace["state"].get("commitment") or {}).get("schema_version") == 4:
+            if workspace["state"].get("experience_v8"):
+                # The connected engine owns its clock transitions. Retained
+                # legacy history must never create new legacy SMS events.
+                pass
+            elif (workspace["state"].get("commitment") or {}).get("schema_version") == 4:
                 v4.tick(workspace["state"], now)
             else:
                 tick(workspace["state"], now)

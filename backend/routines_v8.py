@@ -1,0 +1,1025 @@
+"""Standalone routine, session and agreement rules for the connected phone app.
+
+Only native Android callers may supply camera assessments or carrier events.
+No provider, networking, image storage or payment execution lives here.
+"""
+from copy import deepcopy
+from datetime import datetime, timedelta, timezone, date
+import re
+import secrets
+from statistics import median
+from zoneinfo import ZoneInfo
+from .domain import DomainError, iso, uid
+
+FORMAT = 'gritfit-routines-v8'
+FINAL = {'completed', 'missed', 'skipped', 'rest', 'cancelled'}
+UNSENT = {'prepared', 'queued', 'held', 'failed'}
+
+
+def text(value, minimum=0, maximum=1000):
+    if not isinstance(value, str) or not minimum <= len(value.strip()) <= maximum:
+        raise DomainError('Check the text length and try again.')
+    return value.strip()
+
+
+def integer(value, minimum, maximum):
+    if type(value) is not int or not minimum <= value <= maximum:
+        raise DomainError('Choose a number within the displayed range.')
+    return value
+
+
+def stamp(value):
+    try:
+        result = datetime.fromisoformat(value)
+    except (ValueError, TypeError):
+        raise DomainError('Choose a valid date and time.') from None
+    if result.tzinfo is None:
+        raise DomainError('Use a time with a timezone.')
+    return result.astimezone(timezone.utc)
+
+
+def local_stamp(value, routine):
+    try:result=datetime.fromisoformat(value)
+    except (ValueError,TypeError):raise DomainError('Choose a valid date and time.') from None
+    if result.tzinfo is None:result=result.replace(tzinfo=ZoneInfo(routine['timezone']))
+    return result.astimezone(timezone.utc)
+
+
+def find(records, identifier):
+    item = next((x for x in records if x['id'] == identifier), None)
+    if item is None:
+        raise DomainError('Choose an existing item.')
+    return item
+
+
+def clock(value):
+    if not isinstance(value, str) or not re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d', value):
+        raise DomainError('Choose a valid time.')
+    return value
+
+
+def log(s, kind, detail, now):
+    s['changes'].append({'id': uid(), 'type': kind, 'detail': detail, 'created_at': iso(now)})
+
+
+def initialise(w, now):
+    if not isinstance(w.get('state'),dict):w['state']={}
+    old = w['state']
+    if old.get('experience_v8'):
+        return old['experience_v8']
+    s = {'schema_version': 8, 'name': old.get('name') or (w.get('profile') or {}).get('name', ''),
+         'preferences': {'appearance': 'system', 'coach_character': 'bumi', 'voice_style': 'warm',
+                         'voice_gender': 'female', 'mute_coach': False, 'reduced_motion': False,
+                         'quiet_start': '21:00', 'quiet_end': '08:00', 'usage_consent': False,
+                         'spoken_reminders': False, 'retention_days': 30, 'voice_id': '', 'large_text': False},
+         'routines': [], 'sessions': [], 'agreements': [], 'ledger': [], 'outbox': [],
+         'conversation': {'messages': [], 'proposal': None, 'context_session_id': None},
+         'weekly_review': {}, 'migration': {'imported': False}, 'changes': [],
+         'receipts': {}, 'photo_receipts': {}, 'usage': [], 'sms_capability': {}, 'rest': None}
+    s['preferences'].update({k: v for k, v in old.get('preferences', {}).items() if k in s['preferences']})
+    old['experience_v8'] = s
+    c = old.get('commitment')
+    if c and c.get('schema_version') == 4:
+        r = {'id': c['id'], 'name': c.get('goal', 'My routine'), 'activity': c.get('activity', 'gym'),
+             'photo_context': c.get('photo_context', c.get('activity', 'gym')),
+             'mode': 'pledged' if c.get('pledge', {}).get('enabled') else 'personal', 'flexible': False,
+             'goal': c.get('goal', ''), 'reason': c.get('reason', ''), 'timezone': c.get('timezone', 'UTC'),
+             'slots': [{'id': uid(), 'day': d, 'start': c['time'], 'end': c['end_time']} for d in c.get('days', [])],
+             'verification': 'photo', 'archived': c.get('status') in {'closed', 'cancelled'},
+             'reminders': True, 'agreement_id': None, 'created_at': c.get('created_at', iso(now)),
+             'response_minutes': c.get('response_minutes', 120), 'max_reschedules': c.get('max_reschedules', 2),
+             'smaller_option': {'enabled': False, 'minutes': 10, 'activity': 'walk', 'pledge_allowed': False}}
+        s['routines'].append(r)
+        for item in old.get('windows', []):
+            if item.get('commitment_id') != c['id']:
+                continue
+            x = deepcopy(item)
+            x.update(routine_id=r['id'], activity=r['activity'], name=r['name'], mode=r['mode'],
+                     verification='photo', history=[], completion_source='imported' if x['state'] == 'completed' else None,
+                     review_until=x.get('evidence_review_until'), group_snapshot=None,
+                     duration_minutes=int((stamp(x['closes_at'])-stamp(x['opens_at'])).total_seconds()/60))
+            if x['state'] == 'allowed_skip':
+                x['state'] = 'skipped'
+            s['sessions'].append(x)
+        s['migration'] = {'imported': True, 'message': 'Your previous routine and history were preserved. Set up fresh friend acceptance before new agreement messages can send.'}
+        # The old agreement is deliberately descriptive history, not restored send authority.
+        if c.get('pledge', {}).get('enabled'):
+            s['migration']['previous_agreement'] = deepcopy(c['pledge'])
+    return s
+
+
+def slots(value, previous=None):
+    if not isinstance(value, list) or len(value) > 28:
+        raise DomainError('Choose up to 28 weekly session slots.')
+    result = []
+    for raw in value:
+        if not isinstance(raw, dict):
+            raise DomainError('Check the weekly slots.')
+        d = integer(raw.get('day'), 0, 6)
+        start, end = clock(raw.get('start')), clock(raw.get('end'))
+        if start == end:
+            raise DomainError('A session needs different start and end times.')
+        matching=next((row['id'] for row in previous or [] if (row['day'],row['start'],row['end'])==(d,start,end)),None)
+        result.append({'id': text(raw.get('id', matching or uid()), 1, 80), 'day': d, 'start': start, 'end': end})
+    if len({row['id'] for row in result})!=len(result):raise DomainError('Each weekly slot needs a distinct identifier.')
+    # Compare on a week timeline, including overnight and Sunday wrap.
+    ranges = []
+    for row in result:
+        start = row['day']*1440 + int(row['start'][:2])*60+int(row['start'][3:])
+        end = row['day']*1440 + int(row['end'][:2])*60+int(row['end'][3:])
+        if end <= start:
+            end += 1440
+        for a, b in ranges:
+            if any(start < b+k and a+k < end for k in (-10080, 0, 10080)):
+                raise DomainError('These weekly slots overlap.')
+        ranges.append((start, end))
+    return sorted(result, key=lambda v: (v['day'], v['start']))
+
+
+def new_session(r, start, end, now, slot_id=None):
+    return {'id': uid(), 'routine_id': r['id'], 'commitment_id': r['id'], 'activity': r['activity'],
+            'name': r['name'], 'mode': r['mode'], 'verification': r['verification'],
+            'original_opens_at': iso(start), 'opens_at': iso(start), 'closes_at': iso(end),
+            'response_deadline': iso(end+timedelta(minutes=r.get('response_minutes', 120))),
+            'state': 'scheduled', 'completion_source': None, 'started_at': None, 'verified_at': None,
+            'evidence': {'start': None, 'end': None}, 'review_until': None, 'reschedule_count': 0,
+            'history': [], 'slot_id': slot_id, 'group_snapshot': None, 'created_at': iso(now),
+            'duration_minutes': int((end-start).total_seconds()/60)}
+
+
+def generate(s, now):
+    for r in s['routines']:
+        if r['archived'] or r['flexible']:
+            continue
+        tz = ZoneInfo(r['timezone'])
+        today = now.astimezone(tz).date()
+        r.setdefault('generation_started_at',iso(now))
+        first=min(today,date.fromisoformat(r.get('last_generated_on',today.isoformat())))
+        for offset in range((today-first).days+36):
+            day = first+timedelta(days=offset)
+            if r.get('effective_date') and day.isoformat() < r['effective_date']:
+                continue
+            for slot in r['slots']:
+                if day.weekday() != slot['day']:
+                    continue
+                start = datetime.combine(day, datetime.strptime(slot['start'], '%H:%M').time(), tz)
+                end = datetime.combine(day, datetime.strptime(slot['end'], '%H:%M').time(), tz)
+                if end <= start:
+                    end += timedelta(days=1)
+                if end < stamp(r['generation_started_at']) or any(x['routine_id'] == r['id'] and x['state']!='cancelled' and (x['original_opens_at'] == iso(start) or x['opens_at']==iso(start)) for x in s['sessions']):
+                    continue
+                proposed=new_session(r,start,end,now,slot['id'])
+                conflict(s,proposed,start,end)
+                s['sessions'].append(proposed)
+        r['last_generated_on']=today.isoformat()
+    s['sessions'].sort(key=lambda x: x['opens_at'])
+
+
+def period_of(at, period, tz):
+    local = stamp(at).astimezone(ZoneInfo(tz)).date()
+    return (local-timedelta(days=local.weekday())).isoformat() if period == 'weekly' else local.replace(day=1).isoformat()
+
+
+def next_period(g,now):
+    tz=ZoneInfo(g['timezone']);day=now.astimezone(tz).date()
+    if g['period']=='weekly':day+=timedelta(days=7-day.weekday())
+    else:day=date(day.year+(day.month==12),1 if day.month==12 else day.month+1,1)
+    return datetime.combine(day,datetime.min.time(),tz)
+
+
+def group_for(s, session):
+    snap = session.get('group_snapshot')
+    return next((g for g in s['agreements'] if g['id'] == (snap or {}).get('id')), None)
+
+
+def sms_parts(content):
+    # Android divideMessage uses GSM septets, or UTF-16 units for Unicode.
+    basic=set('@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !"#¤%&\'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà')
+    extended=set('^{}\\[~]|€\f')
+    if all(c in basic or c in extended for c in content):
+        units=sum(2 if c in extended else 1 for c in content)
+        return 1 if units<=160 else (units+152)//153
+    units=len(content.encode('utf-16-be'))//2
+    return 1 if units<=70 else (units+66)//67
+
+
+def queue(s, g, kind, content, now, key=None, session_id=None, hold=False):
+    identifier = key or uid()
+    prior = next((m for m in s['outbox'] if m['id'] == identifier), None)
+    if prior:
+        return prior
+    parts=sms_parts(content)
+    if parts>6:
+        raise DomainError('Shorten these agreement terms so the message fits at most six SMS parts.')
+    item = {'id': identifier, 'agreement_id': g['id'], 'kind': kind, 'session_id': session_id,
+            'phone': g['recipient_phone'], 'message': content, 'status': 'held',
+            'created_at': iso(now), 'eligible_at': iso(now+timedelta(minutes=5)),
+            'agreement_version': g['version'], 'sms_parts': parts, 'max_parts': parts}
+    s['outbox'].append(item)
+    return item
+
+
+def recompute(s, now):
+    buckets = {}
+    for x in s['sessions']:
+        snap = x.get('group_snapshot')
+        if snap and x['state'] in {'missed', 'skipped'} and stamp(x['response_deadline'])<=now:
+            period = period_of(x['original_opens_at'], snap['period'], snap['timezone'])
+            buckets.setdefault((snap['id'], snap['version'], period), []).append(x)
+    valid = set()
+    for (gid, version, period), items in buckets.items():
+        items.sort(key=lambda x: (x['original_opens_at'], x['id']))
+        for index, x in enumerate(items):
+            snap = x['group_snapshot']
+            if index < snap['allowed_misses']:
+                continue
+            identifier = gid+':'+str(version)+':'+x['id']
+            valid.add(identifier)
+            entry = next((l for l in s['ledger'] if l['id'] == identifier), None)
+            total = (index+1-snap['allowed_misses'])*snap['amount_rupees']
+            if not entry:
+                entry = {'id': identifier, 'agreement_id': gid, 'session_id': x['id'], 'version': version,
+                         'period': period, 'amount_rupees': snap['amount_rupees'], 'status': 'recorded',
+                         'created_at': iso(now), 'position': index+1, 'period_total': total}
+                s['ledger'].append(entry)
+                g = group_for(s, x)
+                if g and g['recipient_status'] == 'accepted' and g['notification_mode'] == 'per_miss':
+                    alert=queue(s, g, 'miss', f"GFIT {g['name'][:18]}: +INR{entry['amount_rupees']} for an extra missed session. Period total INR{total}. Rest excluded.", now, key='miss:'+identifier, session_id=x['id'], hold=True)
+                    alert['agreement_version']=version
+            entry.update(position=index+1, period_total=total, status='recorded')
+    for entry in s['ledger']:
+        if entry['id'] not in valid and entry.get('type') != 'payment' and entry['status'] == 'recorded':
+            entry.update(status='corrected', corrected_at=iso(now))
+            for m in s['outbox']:
+                if m.get('session_id') == entry['session_id'] and m['kind'] == 'miss':
+                    if m['status'] in UNSENT:
+                        m['status'] = 'cancelled_by_correction'
+                    elif m['status'] in {'sent', 'delivered', 'unknown', 'processing'}:
+                        g = find(s['agreements'], entry['agreement_id'])
+                        queue(s, g, 'correction', f"GFIT {g['name'][:18]}: a prior missed-session amount was corrected. Please review the updated agreement total together.", now, key='correction:'+entry['id'])
+    for g in s['agreements']:
+        p = period_of(iso(now), g['period'], g['timezone'])
+        current = [x for x in s['sessions'] if (x.get('group_snapshot') or {}).get('id') == g['id'] and x['state'] in {'missed', 'skipped'} and stamp(x['response_deadline'])<=now and period_of(x['original_opens_at'], g['period'], g['timezone']) == p]
+        g.update(miss_count=len(current), remaining_allowance=max(0, g['allowed_misses']-len(current)),
+                 period_total=sum(l['amount_rupees'] for l in s['ledger'] if l['agreement_id'] == g['id'] and l['period'] == p and l['status'] == 'recorded' and l.get('type') != 'payment'))
+
+
+def tick(s, now):
+    for g in s['agreements']:
+        pending=g.get('pending_amendment')
+        if pending and pending.get('recipient_status')=='accepted' and now>=stamp(pending['effective_at']):
+            history=deepcopy(g);history.pop('pending_amendment',None)
+            g.clear();g.update(pending);g.setdefault('previous_versions',[]).append(history)
+            for r in s['routines']:
+                if r['id'] in history['routine_ids'] and r['id'] not in g['routine_ids']:r['agreement_id']=None
+                if r['id'] in g['routine_ids']:
+                    r.update(agreement_id=g['id'],response_minutes=g['response_minutes'],max_reschedules=g['max_reschedules'])
+                    r.pop('agreement_revision_pending',None)
+            for x in s['sessions']:
+                if (x.get('group_snapshot') or {}).get('id')==g['id'] and stamp(x['original_opens_at'])>=stamp(g['effective_at']) and x['state']=='scheduled':
+                    x['group_snapshot']=None
+    generate(s, now)
+    rest=s.get('rest')
+    if rest:
+        for protection in rest.get('protections',[]):
+            if not protection.get('until_date'):continue
+            for x in s['sessions']:
+                r=find(s['routines'],x['routine_id'])
+                if x['state']=='scheduled' and (not protection.get('routine_ids') or r['id'] in protection['routine_ids']) and stamp(x['opens_at'])>=stamp(protection['created_at']) and stamp(x['opens_at']).astimezone(ZoneInfo(r['timezone'])).date().isoformat()<=protection['until_date']:
+                    x['state']='rest';x['history'].append({'type':'protected_rest','previous':'scheduled','at':iso(now)})
+                    if x['id'] not in rest['session_ids']:rest['session_ids'].append(x['id'])
+    for x in s['sessions']:
+        r = find(s['routines'], x['routine_id'])
+        g = next((a for a in s['agreements'] if r['id'] in a['routine_ids'] and a['recipient_status'] == 'accepted' and a['status'] in {'active','closure_pending'}), None)
+        awaiting=r.get('agreement_revision_pending') and stamp(x['original_opens_at']).astimezone(ZoneInfo(r['timezone'])).date().isoformat()>=r['agreement_revision_pending']
+        if not x.get('group_snapshot') and g and not awaiting and stamp(x['original_opens_at']) >= stamp(g['accepted_at']):
+            x['group_snapshot'] = {k: deepcopy(g[k]) for k in ('id', 'version', 'allowed_misses', 'amount_rupees', 'period', 'timezone', 'max_reschedules', 'response_minutes')}
+            x['group_snapshot']['verification']=x['verification']
+            x['response_deadline']=iso(stamp(x['closes_at'])+timedelta(minutes=g['response_minutes']))
+        if x['state'] in FINAL or x['state'] == 'unverified':
+            continue
+        if now >= stamp(x['opens_at']) and x['state'] == 'scheduled':
+            x['state'] = 'open'
+        if now > stamp(x['closes_at']) and x['state'] in {'open', 'in_progress'}:
+            x['state'] = 'awaiting_response'
+        if now > stamp(x['response_deadline']) and x['state'] == 'awaiting_response':
+            x['state'] = 'unverified' if x.get('review_until') else 'missed'
+    recompute(s, now)
+    cutoff = now-timedelta(days=s['preferences'].get('retention_days', 30))
+    s['conversation']['messages'] = [m for m in s['conversation']['messages'] if stamp(m['created_at']) >= cutoff][-300:]
+
+
+def weekly_review(s, now):
+    result = []
+    for r in s['routines']:
+        start = now.astimezone(ZoneInfo(r['timezone'])).date()
+        start -= timedelta(days=start.weekday())
+        xs = [x for x in s['sessions'] if x['routine_id'] == r['id'] and start <= stamp(x['opens_at']).astimezone(ZoneInfo(r['timezone'])).date() <= start+timedelta(days=6)]
+        episodes, began = [], None
+        for x in sorted((x for x in s['sessions'] if x['routine_id'] == r['id']), key=lambda z:z['opens_at']):
+            if x['state'] in {'missed', 'skipped'} and began is None:
+                began = stamp(x['closes_at'])
+            elif x['state'] == 'completed' and began:
+                ended=stamp(x['verified_at'])
+                protected=sorted((max(began,stamp(z['opens_at'])),min(ended,stamp(z['closes_at']))) for z in s['sessions'] if z['routine_id']==r['id'] and z['state']=='rest' and stamp(z['closes_at'])>began and stamp(z['opens_at'])<ended)
+                merged=[]
+                for left,right in protected:
+                    if merged and left<=merged[-1][1]:merged[-1]=(merged[-1][0],max(right,merged[-1][1]))
+                    else:merged.append((left,right))
+                excluded=sum((right-left).total_seconds() for left,right in merged)
+                episodes.append(max(0,((ended-began).total_seconds()-excluded)/86400))
+                began = None
+        result.append({'routine_id': r['id'], 'name': r['name'], 'completed': sum(x['state'] == 'completed' for x in xs),
+                       'planned': len([x for x in xs if x['state'] != 'cancelled']), 'missed': sum(x['state'] in {'missed','skipped'} for x in xs),
+                       'rest': sum(x['state'] == 'rest' for x in xs), 'recovery_days': round(median(episodes),1) if episodes else None,
+                       'awaiting_return': began is not None})
+    return {'routines': result, 'reviewed_at': s.get('reviewed_at')}
+
+
+def body(w, now):
+    s = initialise(w, now)
+    tick(s, now)
+    s['weekly_review'] = weekly_review(s, now)
+    public = deepcopy(s)
+    for g in public['agreements']:
+        g.pop('challenge', None)
+        # Reply challenges are native transport state, not web action authority.
+        g.pop('challenges', None)
+        if g.get('pending_amendment'):g['pending_amendment'].pop('challenges',None)
+    public.pop('receipts', None)
+    public.pop('photo_receipts', None)
+    return {'state': public, 'now': iso(now), 'free_only': True, 'on_device': True,
+            'user': {'id': (w.get('profile') or {}).get('id'), 'name': s['name']}}
+
+
+def routine(s, p, now):
+    prior = find(s['routines'], p['id']) if p.get('id') else None
+    r = deepcopy(prior or {})
+    for key, default, limit in [('name','My activity',80),('goal','',120),('reason','',1000)]:
+        r[key] = text(p.get(key, r.get(key, default)), 1 if key == 'name' else 0, limit)
+    r['activity'] = p.get('activity', r.get('activity','gym'))
+    r['mode'] = p.get('mode', r.get('mode','personal'))
+    r['verification'] = p.get('verification', r.get('verification','photo'))
+    if r['activity'] not in {'gym','home','walk','run','custom'} or r['mode'] not in {'personal','pledged'} or r['verification'] not in {'photo','friend'}:
+        raise DomainError('Choose a supported activity, mode and verification method.')
+    r['timezone'] = text(p.get('timezone', r.get('timezone','UTC')), 1, 80)
+    ZoneInfo(r['timezone'])
+    r['flexible'] = p.get('flexible', r.get('flexible', False)) is True
+    if r['flexible'] and r['mode'] == 'pledged':
+        raise DomainError('A pledged activity needs a concrete schedule.')
+    r['slots'] = slots(p.get('slots', r.get('slots', [])),r.get('slots',[]))
+    if not r['flexible'] and not r['slots']:
+        raise DomainError('Choose at least one scheduled day.')
+    r['photo_context'] = p.get('photo_context',r.get('photo_context',r['activity']))
+    if r['mode'] == 'pledged' and r['verification'] == 'photo' and r['photo_context'] not in {'gym','home','walk','run'}:
+        raise DomainError('Choose a supported photo context or an agreed friend confirmation.')
+    r['reminders'] = p.get('reminders',r.get('reminders',True)) is True
+    r['response_minutes'] = integer(p.get('response_minutes',r.get('response_minutes',120)),15,1440)
+    r['max_reschedules'] = integer(p.get('max_reschedules',r.get('max_reschedules',2)),0,10)
+    small = p.get('smaller_option',r.get('smaller_option',{}))
+    if not isinstance(small,dict) or small.get('activity','walk') not in {'gym','home','walk','run','custom'}:raise DomainError('Choose a supported smaller activity.')
+    r['smaller_option'] = {'enabled':small.get('enabled') is True,'minutes':integer(small.get('minutes',10),1,240),'activity':small.get('activity','walk'),'pledge_allowed':False}
+    if prior and any(r[k] != prior[k] for k in ('slots','mode','timezone','activity','photo_context','flexible','response_minutes','max_reschedules')):
+        raise DomainError('Use Edit schedule for timing changes. Changing pledge eligibility or verification needs a new agreement.')
+    if prior and r['verification']!=prior['verification']:
+        accepted=next((g for g in s['agreements'] if r['id'] in g['routine_ids'] and g['recipient_status']=='accepted'),None)
+        effective=next_period(accepted,now) if accepted else now
+        if accepted:r['agreement_revision_pending']=effective.astimezone(ZoneInfo(r['timezone'])).date().isoformat()
+        for x in s['sessions']:
+            if x['routine_id']==r['id'] and x['state']=='scheduled' and stamp(x['original_opens_at'])>=effective:
+                x.update(verification=r['verification'],group_snapshot=None)
+                x['history'].append({'type':'verification_change_pending','at':iso(now)})
+    if prior:
+        prior.update(r)
+    else:
+        r.update(id=uid(),archived=False,agreement_id=None,created_at=iso(now))
+        s['routines'].append(r)
+    log(s,'routine.saved',r['id'],now)
+
+
+def conflict(s, session, start, end):
+    if end <= start or end-start > timedelta(hours=24):
+        raise DomainError('Choose an end within 24 hours after the start.')
+    if any(x['id'] != session['id'] and x['state'] not in {'cancelled','rest'} and start < stamp(x['closes_at']) and stamp(x['opens_at']) < end for x in s['sessions']):
+        raise DomainError('That slot overlaps another session. Choose a different time.')
+
+
+def move(s, x, start, end, now):
+    if x['state'] in FINAL or x['state'] == 'unverified' or now > stamp(x['response_deadline']):
+        raise DomainError('This outcome is settled. Edit a future session instead.')
+    r = find(s['routines'],x['routine_id'])
+    limit = (x.get('group_snapshot') or {}).get('max_reschedules',r['max_reschedules'])
+    if x['reschedule_count'] >= limit or not now < start < now+timedelta(days=8):
+        raise DomainError('Choose a future slot within seven days and the agreed move allowance.')
+    conflict(s,x,start,end)
+    x['history'].append({'type':'moved','from':x['opens_at'],'to':iso(start),'at':iso(now)})
+    x.update(opens_at=iso(start),closes_at=iso(end),response_deadline=iso(end+timedelta(minutes=r['response_minutes'])),
+             state='scheduled',reschedule_count=x['reschedule_count']+1,started_at=None,evidence={'start':None,'end':None},
+             duration_minutes=int((end-start).total_seconds()/60),review_until=None)
+    x['response_deadline']=iso(end+timedelta(minutes=(x.get('group_snapshot') or {}).get('response_minutes',r['response_minutes'])))
+
+
+def edit_schedule(s,p,now):
+    r = find(s['routines'],p.get('routine_id'))
+    if p.get('scope') == 'single':
+        preview = deepcopy(s)
+        x = find(preview['sessions'],p.get('session_id'))
+        if x['routine_id'] != r['id']:
+            raise DomainError('Choose a session from this routine.')
+        move(preview,x,local_stamp(p['opens_at'],r),local_stamp(p['closes_at'],r),now)
+        result = {'added':[],'removed':[],'moved':[{'id':x['id'],'from':find(s['sessions'],x['id'])['opens_at'],'to':x['opens_at']}], 'summary':'Move only this session and update its reminder.'}
+        if not p.get('preview',True):
+            s.update(preview)
+        return result
+    if p.get('scope') not in {'future','weekly'}:
+        raise DomainError('Choose this session or the repeating schedule.')
+    effective = date.fromisoformat(p.get('effective_date',''))
+    if effective < now.astimezone(ZoneInfo(r['timezone'])).date():
+        raise DomainError('Future schedule edits cannot erase the past.')
+    accepted=next((g for g in s['agreements'] if r['id'] in g['routine_ids'] and g['recipient_status']=='accepted'),None)
+    if accepted and effective<next_period(accepted,now).date():
+        raise DomainError('Repeating pledged changes begin next agreement period. Use Change this session for the current period.')
+    newslots = slots(p.get('slots',[]),r['slots'])
+    if not newslots:
+        raise DomainError('Keep a weekly slot or archive the routine explicitly.')
+    if newslots==r['slots']:
+        return {'added':[],'removed':[],'moved':[],'summary':'The repeating schedule is unchanged.'}
+    affected = [x for x in s['sessions'] if x['routine_id']==r['id'] and x['state']=='scheduled' and stamp(x['opens_at'])>now and stamp(x['opens_at']).astimezone(ZoneInfo(r['timezone'])).date()>=effective]
+    preview = deepcopy(s)
+    rr = find(preview['routines'],r['id'])
+    rr.update(slots=newslots,effective_date=effective.isoformat())
+    tz=ZoneInfo(r['timezone'])
+    desired={}
+    for x in affected:
+        day=stamp(x['opens_at']).astimezone(tz).date()
+        desired.setdefault(day,[row for row in newslots if row['day']==day.weekday()])
+    for x in preview['sessions']:
+        if any(a['id']==x['id'] for a in affected):
+            day=stamp(x['opens_at']).astimezone(tz).date()
+            choices=desired[day]
+            x['history'].append({'type':'future_schedule_changed','from':x['opens_at'],'at':iso(now)})
+            if choices:
+                row=choices.pop(0)
+                start=datetime.combine(day,datetime.strptime(row['start'],'%H:%M').time(),tz)
+                end=datetime.combine(day,datetime.strptime(row['end'],'%H:%M').time(),tz)
+                if end<=start:end+=timedelta(days=1)
+                x.update(opens_at=iso(start),closes_at=iso(end),slot_id=row['id'],response_deadline=iso(end+timedelta(minutes=r['response_minutes'])),duration_minutes=int((end-start).total_seconds()/60))
+            else:x['state']='cancelled'
+    # Generate replacements while retaining cancelled history. Changed time gets a fresh planned occurrence.
+    generate(preview,now)
+    original_ids={x['id'] for x in s['sessions']}
+    added=[x for x in preview['sessions'] if x['id'] not in original_ids]
+    for x in [x for x in preview['sessions'] if x['state']=='scheduled' and stamp(x['opens_at'])>now]:
+        conflict(preview,x,stamp(x['opens_at']),stamp(x['closes_at']))
+    result={'added':[{'id':x['id'],'opens_at':x['opens_at'],'name':x['name']} for x in added],
+            'removed':[{'id':x['id'],'opens_at':x['opens_at']} for x in affected], 'moved':[],
+            'summary':'Future slots and reminders update. History and existing misses stay intact.'}
+    if not p.get('preview',True):
+        if accepted and newslots!=r['slots']:
+            rr['agreement_revision_pending']=effective.isoformat()
+            for x in preview['sessions']:
+                if x['routine_id']==r['id'] and x['state']=='scheduled' and stamp(x['opens_at']).astimezone(tz).date()>=effective:x['group_snapshot']=None
+            result['summary']+=' The changed target needs fresh friend acceptance.'
+        s.update(preview)
+        log(s,'schedule.changed',r['id'],now)
+    return result
+
+
+def agreement(s,p,now):
+    ids=p.get('routine_ids',[])
+    if not isinstance(ids,list) or not ids or len(ids)!=len(set(ids)):
+        raise DomainError('Select the routines covered by this agreement.')
+    routines=[find(s['routines'],v) for v in ids]
+    if any(r['mode']!='pledged' or r['flexible'] or r['archived'] for r in routines):
+        raise DomainError('Only active scheduled pledged routines can join an agreement.')
+    existing=find(s['agreements'],p['id']) if p.get('id') else None
+    if any((r.get('agreement_id') and r['agreement_id']!=(existing or {}).get('id')) or any(r['id'] in (g.get('pending_amendment') or {}).get('routine_ids',[]) and g['id']!=(existing or {}).get('id') for g in s['agreements']) for r in routines):
+        raise DomainError('A routine cannot be in two financial agreements.')
+    period=p.get('period','weekly')
+    mode=p.get('allowance_mode','shared')
+    notification=p.get('notification_mode','per_miss')
+    phone=text(p.get('recipient_phone',''),8,16)
+    if period not in {'weekly','monthly'} or mode not in {'shared','separate'} or notification not in {'per_miss','digest'} or not re.fullmatch(r'\+[1-9]\d{7,14}',phone):
+        raise DomainError('Check the period, message preference and friend country-code phone number.')
+    upi=text(p.get('upi_id',''),0,120)
+    if upi and not re.fullmatch(r'[A-Za-z0-9._-]{2,100}@[A-Za-z0-9._-]{2,30}',upi):
+        raise DomainError('Check the friend’s UPI ID. Leave it blank if not using Settle up.')
+    groups=[ids] if mode=='shared' else [[v] for v in ids]
+    if existing and len(groups)>1:
+        raise DomainError('Create separate groups individually when amending an existing agreement.')
+    for membership in groups:
+        g={'id':(existing or {}).get('id',uid()),'name':text(p.get('name','Fitness agreement'),1,60),
+           'routine_ids':membership,'allowance_mode':mode,'allowed_misses':integer(p.get('allowed_misses',1),0,30),
+           'amount_rupees':integer(p.get('amount_rupees',500),1,1000000),'period':period,
+           'recipient_name':text(p.get('recipient_name','Friend'),1,80),'recipient_phone':phone,
+           'notification_mode':notification,'positive_summary':p.get('positive_summary') is True,'upi_id':upi,
+           'recipient_status':'pending','status':'awaiting_acceptance','version':(existing or {}).get('version',0)+1,
+           'timezone':routines[0]['timezone'],'hold_minutes':5,'response_minutes':integer(p.get('response_minutes',120),15,1440),
+           'max_reschedules':integer(p.get('max_reschedules',2),0,10),'created_at':iso(now),
+           'period_total':0,'miss_count':0,'remaining_allowance':p.get('allowed_misses',1)}
+        g['rule_summary']=f"{g['allowed_misses']} allowed misses per {period[:-2] if period=='weekly' else 'month'}, INR{g['amount_rupees']} per additional miss. Rest excluded."
+        if existing and existing['recipient_status']=='accepted':
+            g['effective_at']=iso(next_period(existing,now))
+            for m in s['outbox']:
+                if m['agreement_id']==existing['id'] and m['kind']=='invite' and m['status'] in UNSENT:m['status']='cancelled_by_amendment'
+            existing['pending_amendment']=g
+        elif existing:
+            removed=set(existing['routine_ids'])-set(membership)
+            for identifier in removed:find(s['routines'],identifier)['agreement_id']=None
+            existing.clear();existing.update(g)
+        else:s['agreements'].append(g)
+        for identifier in membership if not (existing and existing.get('pending_amendment')) else []:
+            r=find(s['routines'],identifier)
+            r['agreement_id']=g['id'];r['response_minutes']=g['response_minutes'];r['max_reschedules']=g['max_reschedules']
+    log(s,'agreement.prepared','Fresh acceptance is required.',now)
+
+
+def invitation_terms(s,g):
+    return [{key:deepcopy(r[key]) for key in ('id','name','activity','photo_context','timezone','verification','slots')} for r in (find(s['routines'],rid) for rid in g['routine_ids'])]
+
+
+def challenge(s,g,kind,now,session_id=None):
+    command={'invite':'JOIN','close':'CLOSE','attestation':'DONE'}[kind]
+    code=secrets.token_hex(3).upper()
+    data={'code':code,'kind':kind,'expires_at':iso(now+timedelta(hours=72)),'version':g['version'],'session_id':session_id}
+    if kind=='invite':
+        names=['Mon','Tue','Wed','Thu','Fri','Sat','Sun']
+        members='; '.join(find(s['routines'],rid)['name']+' '+','.join(names[slot['day']]+' '+slot['start']+'-'+slot['end'] for slot in find(s['routines'],rid)['slots']) for rid in g['routine_ids'])
+        verification=', '.join(sorted({find(s['routines'],rid)['verification'] for rid in g['routine_ids']}))
+        content=(f"GFIT agreement {g['name']}. Covers {members}. {g['allowance_mode']} allowance: {g['allowed_misses']} misses per {g['period']}; INR{g['amount_rupees']} for EACH extra eligible miss. "
+                 f"Response window {g['response_minutes']} minutes; {g['max_reschedules']} moves per session within seven days. Verification: {verification}. Protected rest and inconclusive photos excluded. "
+                 f"Messages: {g['notification_mode']}; positive summaries {'on' if g['positive_summary'] else 'off'}. Five-minute message review/cancel; corrections retained. "
+                 f"No app payment. Reply GFIT JOIN {code} to accept. Reply GFIT STOP {g['id'][:6].upper()} to stop. Reply codes expire in 72 hours.")
+    elif kind=='close':content=f"GFIT: Please review closing our {g['name'][:18]} agreement. Reply GFIT CLOSE {code} if agreed. No payment is moved by this app."
+    else:content=f"GFIT {g['name'][:18]}: please confirm this session was completed. Reply GFIT DONE {code}. This is a friend attestation, not a photo check."
+    queued=queue(s,g,kind,content,now,session_id=session_id)
+    data['message_id']=queued['id']
+    if kind=='invite':
+        data['routine_terms']=invitation_terms(s,g)
+        queued['routine_terms']=deepcopy(data['routine_terms'])
+    # Reissuing a request invalidates older codes for that request.
+    for previous in g.setdefault('challenges',[]):
+        if previous['kind']==kind and previous.get('session_id')==session_id:previous['used']=True
+    g['challenges'].append(data)
+    return data
+
+
+def photo(s,p,now):
+    x=find(s['sessions'],p.get('window_id',p.get('session_id')))
+    r=find(s['routines'],x['routine_id'])
+    if x['mode']!='pledged' or x['verification']!='photo' or (r['archived'] and not x.get('group_snapshot')) or x['state'] in FINAL:
+        raise DomainError('This session is not available for a pledged photo check.')
+    phase,status=p.get('phase'),p.get('status')
+    receipt=text(p.get('receipt_id'),1,180)
+    if phase not in {'start','end'} or status not in {'context_match','retry','uncertain'} or p.get('activity')!=r['photo_context']:
+        raise DomainError('Check the native activity-context assessment.')
+    if receipt in s['photo_receipts']:
+        raise DomainError('This capture receipt has already been used.')
+    # Review keeps an inconclusive result exempt; it never makes a new capture
+    # evidence of yesterday's activity. Fresh captures must fit the original cutoff.
+    limit=stamp(x['response_deadline'])
+    if not stamp(x['opens_at'])<=now<=limit:
+        raise DomainError('The photo review window has ended. This remains unverified without an automatic penalty.')
+    if phase=='end' and (x['evidence']['start'] or {}).get('status')!='context_match':
+        raise DomainError('Capture an accepted start photo first.')
+    s['photo_receipts'][receipt]={'session_id':x['id'],'phase':phase}
+    x['evidence'][phase]={'status':status,'receipt_id':receipt,'assessed_at':iso(now)}
+    if status!='context_match':
+        x.update(state='unverified',review_until=x.get('review_until') or iso(now+timedelta(hours=24)))
+    elif phase=='start':x.update(state='in_progress',started_at=iso(now))
+    else:x.update(state='completed',verified_at=iso(now),completion_source='photo_context')
+    log(s,'photo.assessed',x['id'],now)
+
+
+def personal_done(s,p,now):
+    r=find(s['routines'],p.get('routine_id'))
+    if r['mode']!='personal' or r['archived']:
+        raise DomainError('Quick Done is for active personal routines. Pledged sessions require their agreed evidence.')
+    key=text(p.get('idempotency_key'),1,180)
+    if key in s['receipts']:return
+    if p.get('session_id'):
+        x=find(s['sessions'],p['session_id'])
+        if x['routine_id']!=r['id']:raise DomainError('Choose a session from this routine.')
+    else:
+        day=date.fromisoformat(p.get('date',now.astimezone(ZoneInfo(r['timezone'])).date().isoformat()))
+        if day>now.astimezone(ZoneInfo(r['timezone'])).date():raise DomainError('Future activities cannot be marked done.')
+        same=[x for x in s['sessions'] if x['routine_id']==r['id'] and stamp(x['opens_at']).astimezone(ZoneInfo(r['timezone'])).date()==day and x['state']!='cancelled']
+        x=next((x for x in same if x['state']!='completed'),None)
+        if x is None and any(x['state']=='completed' for x in same):
+            s['receipts'][key]=same[0]['id'];return
+        if x is None:
+            at=datetime.combine(day,datetime.min.time(),ZoneInfo(r['timezone']))
+            x=new_session(r,at,at+timedelta(minutes=1),now);s['sessions'].append(x)
+    if stamp(x['opens_at'])>now:raise DomainError('Wait until the planned session or log a separate personal activity.')
+    x.update(state='completed',verified_at=iso(now),completion_source='self_reported',note=text(p.get('note',''),0,300),smaller=p.get('smaller') is True)
+    s['receipts'][key]=x['id']
+
+
+def action(s,p,now):
+    x=find(s['sessions'],p.get('session_id'))
+    kind=p.get('action')
+    if kind=='move':
+        r=find(s['routines'],x['routine_id'])
+        move(s,x,local_stamp(p['opens_at'],r),local_stamp(p['closes_at'],r),now)
+    elif kind=='skip':
+        if x['state'] in {'completed','rest','cancelled'}:raise DomainError('This session already has a settled outcome.')
+        x.update(state='skipped',reason=text(p.get('reason',''),0,300))
+    elif kind=='undo':
+        if x.get('completion_source')!='self_reported':raise DomainError('Only a personal self-report can be undone with this action.')
+        r=find(s['routines'],x['routine_id'])
+        outcome='cancelled' if r['flexible'] else ('open' if now<=stamp(x['closes_at']) else 'missed')
+        x.update(state=outcome,verified_at=None,completion_source=None)
+    elif kind in {'correct','review'}:
+        if x['state'] not in {'missed','skipped','unverified','awaiting_response'}:raise DomainError('Choose a session needing review.')
+        x['history'].append({'type':'correction_review','previous':x['state'],'at':iso(now)})
+        x.update(state='unverified',review_until=iso(now+timedelta(hours=24)),reason=text(p.get('reason',''),0,300))
+    elif kind=='attestation':
+        r=find(s['routines'],x['routine_id']);g=next((g for g in s['agreements'] if g['id']==r.get('agreement_id') and g['recipient_status']=='accepted'),None)
+        snap=x.get('group_snapshot') or {}
+        if x['verification']!='friend' or not g or snap.get('version')!=g['version'] or snap.get('verification')!='friend' or now<stamp(x['opens_at']) or x['state'] in FINAL:raise DomainError('A session needs an accepted friend-verification agreement first.')
+        challenge(s,g,'attestation',now,x['id']);x['state']='unverified';x['review_until']=iso(now+timedelta(hours=72))
+    else:raise DomainError('Choose a supported session action.')
+    log(s,'session.'+str(kind),x['id'],now)
+
+
+def protect(s,p,now):
+    if p.get('action')=='resume':
+        requested=p.get('routine_ids')
+        for x in s['sessions']:
+            if x['id'] in (s.get('rest') or {}).get('session_ids',[]) and x['state']=='rest' and stamp(x['opens_at'])>now and (not requested or x['routine_id'] in requested):
+                x['state']='scheduled';x['history'].append({'type':'rest_resumed','at':iso(now)})
+        if requested and s.get('rest'):
+            rest=s['rest'];rest['session_ids']=[x['id'] for x in s['sessions'] if x['id'] in rest['session_ids'] and x['routine_id'] not in requested]
+            protections=[]
+            for item in rest.get('protections',[]):
+                item=deepcopy(item);item['routine_ids']=[r['id'] for r in s['routines'] if (not item.get('routine_ids') or r['id'] in item['routine_ids']) and r['id'] not in requested]
+                if item['routine_ids']:protections.append(item)
+            rest['protections']=protections
+            if not rest['session_ids'] and not protections:s['rest']=None
+        else:s['rest']=None
+        return
+    if p.get('action','start') not in {'start','extend'}:raise DomainError('Choose start, extend or resume rest.')
+    ids=p.get('session_ids')
+    routine_ids=p.get('routine_ids')
+    if routine_ids is not None and (not isinstance(routine_ids,list) or any(not isinstance(value,str) for value in routine_ids)):raise DomainError('Choose routines to protect.')
+    for identifier in routine_ids or []:find(s['routines'],identifier)
+    if ids is not None:
+        if not isinstance(ids,list):raise DomainError('Choose sessions to protect.')
+        for identifier in ids:find(s['sessions'],identifier)
+    candidates=[x for x in s['sessions'] if x['state'] not in {'completed','cancelled','rest'} and stamp(x['response_deadline'])>=now-timedelta(days=1) and (not routine_ids or x['routine_id'] in routine_ids)]
+    if ids:candidates=[x for x in candidates if x['id'] in ids]
+    elif p.get('until_date'):
+        end=date.fromisoformat(p['until_date'])
+        candidates=[x for x in candidates if stamp(x['opens_at']).astimezone(ZoneInfo(find(s['routines'],x['routine_id'])['timezone'])).date()<=end]
+    else:candidates=candidates[:integer(p.get('sessions',2),1,100)]
+    for x in candidates:
+        x['history'].append({'type':'protected_rest','previous':x['state'],'at':iso(now)})
+        x['state']='rest'
+    previous=s.get('rest') or {}
+    protections=previous.get('protections',[])
+    if p.get('until_date'):protections=protections+[{'routine_ids':routine_ids,'until_date':p['until_date'],'created_at':iso(now)}]
+    s['rest']={'active':True,'session_ids':list(dict.fromkeys(previous.get('session_ids',[])+[x['id'] for x in candidates])),'routine_ids':routine_ids,'until_date':p.get('until_date'),'created_at':iso(now),'protections':protections}
+    log(s,'rest.protected',str(len(candidates))+' sessions protected privately.',now)
+
+
+def recipient_reply(s,p,now):
+    sender=re.sub(r'\D','',p.get('sender',p.get('phone','')))
+    words=text(p.get('body',p.get('text','')),1,160).upper().split()
+    if words and words[0]=='GFIT':words=words[1:]
+    if len(words)!=2 or words[0] not in {'JOIN','CLOSE','STOP','DONE'}:return {'ok':False,'ignored':True}
+    command,code=words
+    candidates=[]
+    for live in s['agreements']:
+        candidates.append((live,False))
+        if live.get('pending_amendment'):candidates.append((live['pending_amendment'],True))
+    for g,is_pending in candidates:
+        if sender!=re.sub(r'\D','',g['recipient_phone']):continue
+        if command=='STOP' and code.lower()==g['id'][:6].lower():
+            g.update(recipient_status='opted_out',status='opted_out')
+            live=next(a for a in s['agreements'] if a['id']==g['id'])
+            live.update(recipient_status='opted_out',status='opted_out')
+            live.pop('pending_amendment',None)
+            for c in live.get('challenges',[]):c['used']=True
+            for m in s['outbox']:
+                if m['agreement_id']==g['id'] and m['status'] in UNSENT:m['status']='cancelled_by_optout'
+            return {'ok':True,'action':'stop'}
+        for c in g.get('challenges',[]):
+            expected={'JOIN':'invite','CLOSE':'close','DONE':'attestation'}[command] if command!='STOP' else None
+            if c['code']!=code or c['kind']!=expected or c.get('used') or stamp(c['expires_at'])<now or c['version']!=g['version']:continue
+            if command=='JOIN':
+                if g['recipient_status']!='pending':return {'ok':False,'ignored':True}
+                invitation=next((m for m in s['outbox'] if m['id']==c.get('message_id')),None)
+                if not invitation or invitation['status'].startswith('cancelled') or c.get('routine_terms')!=invitation_terms(s,g):
+                    c['used']=True
+                    return {'ok':False,'ignored':True,'reason':'Invitation terms changed or were cancelled.'}
+                accepted=max(now,stamp(g['effective_at'])) if is_pending else now
+                g.update(recipient_status='accepted',status='active',accepted_at=iso(accepted))
+                for r in s['routines']:
+                    if r['id'] in g['routine_ids'] and not is_pending:r.pop('agreement_revision_pending',None)
+            elif command=='CLOSE':
+                if g['recipient_status']!='accepted' or g['status']!='closure_pending':return {'ok':False,'ignored':True}
+                g.update(recipient_status='closed',status='closed',closed_at=iso(now));g.pop('pending_amendment',None)
+                for m in s['outbox']:
+                    if m['agreement_id']==g['id'] and m['status'] in UNSENT:m['status']='cancelled_by_closure'
+            elif command=='DONE':
+                x=find(s['sessions'],c['session_id'])
+                if g['recipient_status']!='accepted' or x['state'] in FINAL:return {'ok':False}
+                x.update(state='completed',completion_source='friend_confirmed',verified_at=iso(now))
+            c['used']=True
+            log(s,'friend.'+command.lower(),g['id'],now)
+            return {'ok':True,'action':command.lower()}
+    return {'ok':False,'ignored':True}
+
+
+def eligible(s,m,now):
+    g=find(s['agreements'],m['agreement_id'])
+    if m['kind']=='invite' and g.get('pending_amendment') and m['agreement_version']==g['pending_amendment']['version']:g=g['pending_amendment']
+    if m['status'] not in {'prepared','queued','held'} or stamp(m['eligible_at'])>now or m['agreement_version']!=g['version']:return False
+    if m['kind']=='invite':return g['recipient_status']=='pending' and m.get('routine_terms')==invitation_terms(s,g)
+    if g['recipient_status']!='accepted':return False
+    if m['kind']=='miss':
+        x=find(s['sessions'],m['session_id'])
+        return x['state'] in {'missed','skipped'} and any(l['session_id']==x['id'] and l['status']=='recorded' for l in s['ledger'])
+    return True
+
+
+def agreement_action(s,p,now):
+    g=find(s['agreements'],p.get('agreement_id'))
+    kind=p.get('action')
+    if kind=='invite':
+        g=g.get('pending_amendment') or g
+        if g['recipient_status']!='pending':raise DomainError('This agreement is not awaiting a new invitation.')
+        challenge(s,g,'invite',now)
+    elif kind=='amend':
+        agreement(s,{**g,**p,'id':g['id']},now)
+    elif kind=='close':
+        if g['recipient_status']!='accepted':raise DomainError('Only an accepted friend can mutually close this agreement.')
+        challenge(s,g,'close',now);g['status']='closure_pending'
+    elif kind=='cancel_invite':
+        target=g.get('pending_amendment') or g
+        if target['recipient_status']!='pending':raise DomainError('Only a pending invitation can be cancelled.')
+        for m in s['outbox']:
+            if m['agreement_id']==g['id'] and m['kind']=='invite' and m['status'] in UNSENT:m['status']='cancelled'
+        for c in target.get('challenges',[]):
+            if c['kind']=='invite':c['used']=True
+        if target is not g:g.pop('pending_amendment',None)
+    elif kind=='summary':
+        if g['recipient_status']!='accepted':raise DomainError('Your friend must accept before a summary can be shared.')
+        period=period_of(iso(now),g['period'],g['timezone'])
+        xs=[x for x in s['sessions'] if x['routine_id'] in g['routine_ids'] and period_of(x['original_opens_at'],g['period'],g['timezone'])==period and stamp(x['closes_at'])<=now]
+        done=sum(x['state']=='completed' for x in xs)
+        if g['period_total']==0 and not g['positive_summary']:raise DomainError('Positive summaries are not enabled in the accepted terms.')
+        queue(s,g,'digest',f"GFIT {g['name'][:18]}: {done} completed sessions this period. Recorded agreement total INR{g['period_total']}. No money moved by app.",now,key='digest:'+g['id']+':'+period)
+    elif kind=='record_payment':
+        amount=integer(p.get('amount_rupees'),1,1000000)
+        s['ledger'].append({'id':uid(),'agreement_id':g['id'],'session_id':None,'type':'payment','amount_rupees':amount,'status':'self_reported','period':period_of(iso(now),g['period'],g['timezone']),'created_at':iso(now),'note':text(p.get('note',''),0,300)})
+    else:raise DomainError('Choose invite, close, summary or record an external payment.')
+
+
+def coach(s,p,now):
+    words=text(p.get('text'),1,1000);low=words.lower()
+    conversation=s['conversation'];conversation['context_session_id']=p.get('session_id',conversation.get('context_session_id'))
+    x=next((x for x in s['sessions'] if x['id']==conversation.get('context_session_id')),None)
+    r=next((r for r in s['routines'] if r['id']==(p.get('routine_id') or (x or {}).get('routine_id'))),None)
+    conversation['messages'].append({'id':uid(),'role':'user','text':words,'created_at':iso(now)})
+    proposal=None
+    if any(word in low for word in ('unwell','ill','sick','feeling low','feel low','rest')):
+        payload={'sessions':2,'routine_ids':[r['id']] if r else None}
+        proposal={'id':uid(),'type':'rest','description':'Protect the next two selected sessions. No related friend alert or consequence.','payload':payload}
+        answer='Take the rest you need. Shall we protect your next two sessions?'
+    elif any(word in low for word in ('move','later','reschedule')):
+        match=re.search(r'\b(?:at|to)\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b',low)
+        if x and match and (match[3] or 'evening' in low or 'morning' in low):
+            h=int(match[1]);m=int(match[2] or 0)
+            if not 1<=h<=12 or m>59:raise DomainError('Please choose a valid time.')
+            pm=match[3]=='pm' or 'evening' in low
+            start=now.astimezone(ZoneInfo(r['timezone'])).replace(hour=h%12+(12 if pm else 0),minute=m,second=0,microsecond=0)
+            if 'tomorrow' in low:start+=timedelta(days=1)
+            end=start+timedelta(minutes=x['duration_minutes'])
+            proposal={'id':uid(),'type':'move','description':f"Move {r['name']} to {start.strftime('%A %d %B')} at {spoken_time(start)}.",'payload':{'session_id':x['id'],'action':'move','opens_at':iso(start),'closes_at':iso(end)}}
+            answer='Here is the new time I understood. Check it before I change your plan.'
+        else:answer='What date and time would work? Please include morning or evening. You can also use Change time for this session.'
+    elif any(word in low for word in ('why','reason','motivat')):answer=('You wrote, “'+r['reason']+'”. Would changing the plan make it easier to return?') if r and r['reason'] else 'What would you like this routine to make possible in your life?'
+    elif any(word in low for word in ('busy','study','work')):answer='It sounds like that time was difficult. Would moving this session help, or should we change your usual schedule?'
+    elif any(word in low for word in ('agreement','money','pledge')):
+        g=next((g for g in s['agreements'] if r and r['id'] in g['routine_ids']),None)
+        answer=(f"Your agreement allows {number_words(g['allowed_misses'])} misses per period, then {number_words(g['amount_rupees'])} rupees for each additional miss. Protected rest is excluded.") if g else 'There is no accepted agreement for this activity. Personal activities have no financial consequence.'
+    elif any(word in low for word in ('next','when','schedule')):
+        upcoming=min((item for item in s['sessions'] if item['state'] in {'scheduled','open','in_progress'} and (not r or item['routine_id']==r['id'])),key=lambda item:stamp(item['opens_at']),default=None)
+        if upcoming:
+            rr=find(s['routines'],upcoming['routine_id']);at=stamp(upcoming['opens_at']).astimezone(ZoneInfo(rr['timezone']))
+            answer=f"Your next session is {rr['name']} on {at.strftime('%A')} at {spoken_time(at)}. Does that still fit?"
+        else:answer='There is no scheduled session coming up. You can add a routine or log a personal activity.'
+    else:answer='I can help move a session, change your usual schedule, take rest or explain your agreement. What would help right now?'
+    conversation.update(proposal=proposal)
+    conversation['messages'].append({'id':uid(),'role':'coach','text':answer,'spoken_text':answer,'created_at':iso(now)})
+
+
+def number_words(n):
+    n=int(n);small=['zero','one','two','three','four','five','six','seven','eight','nine','ten','eleven','twelve','thirteen','fourteen','fifteen','sixteen','seventeen','eighteen','nineteen']
+    if n<20:return small[n]
+    if n<100:return ['','','twenty','thirty','forty','fifty','sixty','seventy','eighty','ninety'][n//10]+(' '+small[n%10] if n%10 else '')
+    for size,label in ((100000,'lakh'),(1000,'thousand'),(100,'hundred')):
+        if n>=size:return number_words(n//size)+' '+label+(' '+number_words(n%size) if n%size else '')
+
+
+def spoken_time(at):
+    if at.hour==0 and at.minute==0:return 'midnight'
+    if at.hour==12 and at.minute==0:return 'noon'
+    return number_words(at.hour%12 or 12)+(' '+('oh '+number_words(at.minute) if at.minute<10 else number_words(at.minute)) if at.minute else '')+(' in the morning' if at.hour<12 else ' in the afternoon' if at.hour<17 else ' in the evening')
+
+
+def settings(s,p,w):
+    if not isinstance(p,dict):raise DomainError('Choose valid preferences.')
+    choices={'appearance':{'light','dark','system'},'coach_character':{'bumi','pip','nori'},'voice_style':{'warm','energetic'},'voice_gender':{'male','female'}}
+    for key,values in choices.items():
+        if key in p:
+            if not isinstance(p[key],str) or p[key] not in values:raise DomainError('Choose an available setting.')
+            s['preferences'][key]=p[key]
+    for key in ('mute_coach','reduced_motion','usage_consent','spoken_reminders','large_text'):
+        if key in p:
+            if type(p[key]) is not bool:raise DomainError('Choose an on/off setting.')
+            s['preferences'][key]=p[key]
+    for key in ('quiet_start','quiet_end'):
+        if key in p:s['preferences'][key]=clock(p[key])
+    if 'voice_id' in p:s['preferences']['voice_id']=text(p['voice_id'],0,160)
+    if 'retention_days' in p:s['preferences']['retention_days']=integer(p['retention_days'],1,365)
+    if 'name' in p:
+        s['name']=text(p['name'],1,80)
+        if not isinstance(w.get('profile'),dict):w['profile']={'id':uid()}
+        w['profile']['name']=s['name']
+    if not s['preferences']['usage_consent']:s['usage']=[]
+
+
+def restore(w,backup,now):
+    if not isinstance(backup,dict) or backup.get('format')!=FORMAT or not isinstance(backup.get('state'),dict):raise DomainError('Choose a Gritfit routine backup.')
+    source=backup['state']
+    if source.get('schema_version')!=8 or any(not isinstance(source.get(k),list) or len(source[k])>20000 for k in ('routines','sessions','agreements','ledger','outbox','changes','usage')):raise DomainError('This backup has invalid record lists.')
+    # Reconstruct using the validators, never accept photo bytes, transport authority or live challenges.
+    profile=deepcopy(w.get('profile')) or {'id':uid(),'name':text(source.get('name'),1,80),'created_at':iso(now)}
+    fresh={'state':{'name':text(source.get('name'),1,80)},'profile':profile}
+    clean=initialise(fresh,now)
+    settings(clean,source.get('preferences',{}),fresh)
+    clean['preferences']['usage_consent']=False
+    mapping={}
+    for raw in source['routines']:
+        routine(clean,{**raw,'id':None},now);r=clean['routines'][-1];mapping[raw['id']]=r['id'];r['archived']=raw.get('archived') is True
+    seen=set()
+    for raw in source['sessions']:
+        identifier=text(raw.get('id'),1,80)
+        if identifier in seen or raw.get('routine_id') not in mapping:raise DomainError('Duplicate or unmatched session in backup.')
+        seen.add(identifier);r=find(clean['routines'],mapping[raw['routine_id']]);start,end=stamp(raw['opens_at']),stamp(raw['closes_at'])
+        if end<=start or end-start>timedelta(days=1) or raw['state'] not in FINAL|{'scheduled','open','in_progress','awaiting_response','unverified'}:raise DomainError('Invalid backed-up session.')
+        x=new_session(r,start,end,now);x.update(id=identifier,state=raw['state'],original_opens_at=iso(stamp(raw['original_opens_at'])),completion_source='imported' if raw['state']=='completed' else None,verified_at=iso(stamp(raw['verified_at'])) if raw.get('verified_at') else None)
+        if x['state']=='completed' and not x['verified_at']:raise DomainError('Completed imported sessions need a recorded date.')
+        clean['sessions'].append(x)
+    # Historical accepted terms/ledger are descriptive only after restore.
+    clean['migration']={'imported':True,'message':'History restored. Recreate agreements and obtain fresh friend acceptance. Imported check-ins are descriptive records.'}
+    safe_group_keys={'id','name','routine_ids','allowed_misses','amount_rupees','period','recipient_name','recipient_phone','version','timezone','recipient_status','status'}
+    clean['migration']['agreement_history']=[{k:deepcopy(v) for k,v in raw.items() if k in safe_group_keys} for raw in source['agreements'] if isinstance(raw,dict)]
+    for g in clean['migration']['agreement_history']:
+        g.pop('challenges',None);g.pop('challenge',None)
+        g.update(recipient_status='pending',status='imported_history')
+    safe_ledger_keys={'id','agreement_id','session_id','type','amount_rupees','period','status','created_at','version','position','period_total'}
+    clean['migration']['ledger_history']=[{k:deepcopy(v) for k,v in raw.items() if k in safe_ledger_keys} for raw in source['ledger'] if isinstance(raw,dict)]
+    w['profile']=profile
+    w['state']['experience_v8']=clean
+
+
+def next_due(s,now):
+    values=[m['eligible_at'] for m in s['outbox'] if m['status'] in {'prepared','held','queued'} and stamp(m['eligible_at'])>now]
+    return min(values) if values else None
+
+
+def outside_quiet_hours(at,preferences,tz):
+    local=at.astimezone(ZoneInfo(tz))
+    start,end=preferences['quiet_start'],preferences['quiet_end']
+    current=local.strftime('%H:%M')
+    quiet=start<=current<end if start<end else current>=start or current<end if start>end else False
+    if not quiet:return at
+    day=local.date()+timedelta(days=1 if start>end and current>=start else 0)
+    return datetime.combine(day,datetime.strptime(end,'%H:%M').time(),ZoneInfo(tz)).astimezone(timezone.utc)
+
+
+def parse_plan(p,now):
+    words=text(p.get('text'),1,2000);low=words.lower();drafts=[];questions=[]
+    known=[('gym','gym'),('strength','gym'),('yoga','home'),('home workout','home'),('walk','walk'),('run','run')]
+    found=[]
+    for word,activity in known:
+        match=re.search(r'\b'+re.escape(word)+r'(?:ing)?\b',low)
+        if match and activity not in [x[1] for x in found]:found.append((match.start(),activity))
+    found.sort()
+    daynames=['mon','tue','wed','thu','fri','sat','sun']
+    for index,(pos,activity) in enumerate(found):
+        part=low[pos:found[index+1][0] if index+1<len(found) else len(low)]
+        flexible=any(x in part for x in ('whenever','flexible','when i can','when possible'))
+        selected=[i for i,d in enumerate(daynames) if re.search(r'\b'+d+r'\w*',part)]
+        if 'every day' in part or 'daily' in part:selected=list(range(7))
+        pledged=bool(re.search(r'\bpledge\b',part)) and not any(x in part for x in ('no pledge','not pledged','without pledge','personal')) and not flexible
+        time_match=re.search(r'\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:to|till|until|-)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?',part)
+        start=end=None
+        if time_match:
+            pm='evening' in part or 'afternoon' in part or time_match[3]=='pm' or time_match[6]=='pm'
+            am='morning' in part or time_match[3]=='am' or time_match[6]=='am'
+            if not pm and not am:questions.append('For '+activity+', is that morning or evening?')
+            else:
+                h1=int(time_match[1]);h2=int(time_match[4]);m1=int(time_match[2] or 0);m2=int(time_match[5] or 0)
+                if 1<=h1<=12 and 1<=h2<=12 and m1<60 and m2<60:
+                    start=f'{h1%12+(12 if pm else 0):02}:{m1:02}';end=f'{h2%12+(12 if pm else 0):02}:{m2:02}'
+        if not flexible and not selected:questions.append('Which days should '+activity+' be scheduled?')
+        if not flexible and (not start or not end):questions.append('Choose a start and end time for '+activity+'.')
+        drafts.append({'name':activity.title(),'activity':activity,'mode':'pledged' if pledged else 'personal','flexible':flexible,'goal':'','reason':'','timezone':p.get('timezone','UTC'),'slots':[{'day':d,'start':start,'end':end} for d in selected] if start and end else [],'verification':'photo'})
+    if not found:questions.append('Which activity would you like to plan? Try gym, home workout, walking or running, or use the activity form.')
+    return {'drafts':drafts,'questions':list(dict.fromkeys(questions)),'understanding':'Common activity/day/time phrases only. Review and confirm each draft before saving.'}
+
+
+def dispatch(w,request,now):
+    path=request.get('path','').split('?',1)[0]
+    if path.startswith('/api/'):path=path[4:]
+    method=request.get('method','GET').upper();p=request.get('body',{})
+    if not isinstance(p,dict):raise DomainError('Request fields must be an object.')
+    if path.startswith('/device/') and request.get('native') is not True:raise DomainError('Android permission is required for this action.')
+    s=initialise(w,now);tick(s,now)
+    if path=='/v8/state' and method=='GET':return body(w,now)
+    if path=='/v8/routines' and method=='POST':routine(s,p,now)
+    elif path=='/v8/parse-plan' and method=='POST':return {**body(w,now),**parse_plan(p,now)}
+    elif path=='/v8/routines/archive' and method=='POST':
+        r=find(s['routines'],p.get('routine_id'));r['archived']=True
+        g=next((g for g in s['agreements'] if r['id'] in g['routine_ids'] and g['recipient_status']=='accepted'),None)
+        for x in s['sessions']:
+            if x['routine_id']==r['id'] and x['state']=='scheduled' and (not g or stamp(x['original_opens_at'])>=next_period(g,now)):
+                x['state']='cancelled';x['history'].append({'type':'routine_archived','at':iso(now)})
+    elif path=='/v8/schedule' and method=='POST':
+        preview=edit_schedule(s,p,now);return {**body(w,now),'preview':preview}
+    elif path=='/v8/personal/done' and method=='POST':personal_done(s,p,now)
+    elif path=='/v8/sessions/action' and method=='POST':action(s,p,now)
+    elif path=='/v8/rest' and method=='POST':protect(s,p,now)
+    elif path=='/v8/agreements' and method=='POST':agreement(s,p,now)
+    elif path=='/v8/agreements/action' and method=='POST':agreement_action(s,p,now)
+    elif path=='/v8/messages/cancel' and method=='POST':
+        m=find(s['outbox'],p.get('message_id'))
+        if m['status'] not in UNSENT:raise DomainError('This message has already left the cancellable queue.')
+        m.update(status='cancelled',cancelled_at=iso(now));log(s,'message.cancelled',m['id'],now)
+    elif path=='/v8/coach' and method=='POST':coach(s,p,now)
+    elif path=='/v8/coach/confirm' and method=='POST':
+        prop=s['conversation'].get('proposal')
+        if not prop or prop['id']!=p.get('proposal_id'):raise DomainError('Choose the current coach proposal.')
+        if prop['type']=='rest':protect(s,prop['payload'],now)
+        elif prop['type']=='move':action(s,prop['payload'],now)
+        s['conversation']['proposal']=None
+    elif path=='/v8/settings' and method=='POST':settings(s,p,w)
+    elif path=='/v8/review' and method in {'GET','POST'}:
+        if method=='POST':s['reviewed_at']=iso(now)
+        return {**body(w,now),'weekly_review':weekly_review(s,now)}
+    elif path=='/v8/export' and method=='GET':
+        clean=deepcopy(s);clean['outbox']=[];clean['sms_capability']={};clean['photo_receipts']={};clean['receipts']={}
+        for g in clean['agreements']:g.pop('challenges',None)
+        return {'format':FORMAT,'version':8,'state':clean,'exported_at':iso(now)}
+    elif path=='/v8/import' and method=='POST':restore(w,p.get('backup'),now)
+    elif path=='/v8/account' and method=='DELETE':
+        w.update(profile=None,state=None,voice=None,device_receipts={},reminder_receipts={},workout_receipts=[]);return {'ok':True,'reset':True}
+    elif path=='/device/photo-assessment' and method=='POST':photo(s,p,now)
+    elif path=='/device/windows' and method=='GET':return {'windows':[deepcopy(x) for x in s['sessions'] if x['state'] not in {'completed','cancelled','rest'}], 'now':iso(now),'duration_minutes':0,'usage_consent':s['preferences']['usage_consent']}
+    elif path=='/device/session' and method=='POST':
+        x=find(s['sessions'],p.get('session_id',p.get('window_id')));r=find(s['routines'],x['routine_id'])
+        return {**deepcopy(x),'activity':r.get('photo_context',r['activity'])}
+    elif path=='/device/sms-capability' and method=='POST':s['sms_capability']={k:p.get(k) is True for k in ('enabled','permission_granted','sim_available','allowance_confirmed')};return {'ok':True}
+    elif path=='/device/sms-config' and method=='GET':
+        groups=[{'id':g['id'],'phone':g['recipient_phone'],'recipient_phone':g['recipient_phone'],'recipient_status':g['recipient_status']} for g in s['agreements']]
+        return {'enabled':s['sms_capability'].get('enabled',False),'phone':groups[0]['phone'] if groups else '', 'groups':groups,'reply_prefix':'GFIT','channel_status':'ready' if all(s['sms_capability'].values()) and s['sms_capability'] else 'needs_setup'}
+    elif path=='/device/pledge-alerts' and method=='GET':return {'alerts':[deepcopy(m) for m in s['outbox'] if eligible(s,m,now)],'next_due_at':next_due(s,now)}
+    elif path=='/device/pledge-alerts/authorize' and method=='POST':
+        m=find(s['outbox'],p.get('id'));allowed=eligible(s,m,now) and all(s['sms_capability'].get(k,False) for k in ('enabled','permission_granted','sim_available','allowance_confirmed'))
+        if allowed:m['status']='processing';m['reserved_at']=iso(now)
+        return {'allowed':allowed,**({'phone':m['phone'],'message':m['message'],'kind':m['kind'],'max_parts':sms_parts(m['message'])} if allowed else {})}
+    elif path=='/device/pledge-alerts/receipt' and method=='POST':
+        m=find(s['outbox'],p.get('id'));status=p.get('status')
+        if status not in {'sent','delivered','failed','unknown'} or m['status'] not in {'processing','sent','delivered','failed','unknown'}:raise DomainError('No native reservation exists for that receipt.')
+        if m['status']!='delivered' and not(m['status']=='sent' and status=='unknown'):m.update(status=status,updated_at=iso(now))
+        return {'ok':True}
+    elif path=='/device/recipient-reply' and method=='POST':return recipient_reply(s,p,now)
+    elif path=='/device/settlement' and method=='POST':
+        g=find(s['agreements'],p.get('agreement_id'))
+        if not g['upi_id'] or g['recipient_status']!='accepted' or g['period_total']<=0:raise DomainError('An accepted friend, UPI ID and recorded amount are needed.')
+        return {'agreement_id':g['id'],'upi_id':g['upi_id'],'payee_name':g['recipient_name'],'recipient_name':g['recipient_name'],'amount_rupees':g['period_total'],'currency':'INR','bank_verified':False,'note':'Gritfit agreement settlement'}
+    elif path in {'/device/sync','/device/usage'} and method=='POST':
+        x=find(s['sessions'],p.get('window_id'));start,end=stamp(p['starts_at']),stamp(p['ends_at'])
+        if not s['preferences']['usage_consent'] or start!=stamp(x['opens_at']) or end!=stamp(x['closes_at']) or end>now:raise DomainError('Usage needs consent and the exact session window.')
+        minutes=integer(p.get('minutes'),0,x['duration_minutes'])
+        s['usage'].append({'session_id':x['id'],'minutes':minutes,'coverage_complete':p.get('coverage_complete') is True,'created_at':iso(now)});return {'ok':True}
+    elif path in {'/device/reminders','/device/schedule'} and method=='GET':
+        reminders=[]
+        for x in s['sessions']:
+            r=find(s['routines'],x['routine_id'])
+            if not r['reminders'] or x['state'] in FINAL|{'unverified'}:continue
+            if path=='/device/reminders' and not stamp(x['opens_at'])<=now<=stamp(x['response_deadline']):continue
+            if path=='/device/reminders' and outside_quiet_hours(now,s['preferences'],r['timezone'])>now:continue
+            scheduled=outside_quiet_hours(max(now,stamp(x['opens_at'])),s['preferences'],r['timezone'])
+            if scheduled>stamp(x['response_deadline']):continue
+            identifier=x['id']+':'+x['opens_at']+':'+x['state']
+            if identifier in w.get('reminder_receipts',{}):continue
+            reminders.append({'id':identifier,'window_id':x['id'],'session_id':x['id'],'title':'Gritfit session reminder','body':'Open your session to choose your next step.','route':'today','actions':['start','move','unwell'],'scheduled_at':iso(scheduled),'timezone':r['timezone']})
+        return {'reminders':reminders,'now':iso(now),'timezone':s['routines'][0]['timezone'] if s['routines'] else 'UTC','quiet_start':s['preferences']['quiet_start'],'quiet_end':s['preferences']['quiet_end'],'next_sms_at':next_due(s,now)}
+    elif path=='/device/reminders/ack' and method=='POST':w.setdefault('reminder_receipts',{})[text(p.get('id'),1,180)]=iso(now);return {'ok':True}
+    else:raise DomainError('This action is unavailable in the connected routine app.')
+    return body(w,now)
