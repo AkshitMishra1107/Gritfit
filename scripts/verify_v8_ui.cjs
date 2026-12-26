@@ -5,7 +5,7 @@ const assert=require('node:assert/strict');
 const {chromium}=require(process.env.GRITFIT_PLAYWRIGHT||'C:/Program Files/WindowsApps/OpenAI.CodexPrimaryRuntime.v26-1221-1159-0_26.1221.1159.0_x64__3k8sg7r9htsxt/dependencies/node/node_modules/playwright');
 (async()=>{
  const out=path.resolve('.tools/v8-ui');await mkdir(out,{recursive:true});
- const browser=await chromium.launch({executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true,args:['--disable-background-networking','--no-proxy-server']});
+ const browser=await chromium.launch({executablePath:process.env.GRITFIT_CHROME||'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true,args:['--disable-background-networking','--no-proxy-server']});
  try{
  const context=await browser.newContext({viewport:{width:390,height:844},deviceScaleFactor:1,userAgent:'Mozilla/5.0 GritfitLocal BrowserQA'});
  const page=await context.newPage(),errors=[],checks=[];
@@ -138,7 +138,19 @@ const {chromium}=require(process.env.GRITFIT_PLAYWRIGHT||'C:/Program Files/Windo
  await call('/v8/settings',{reduced_motion:false});await page.evaluate(()=>window.GritfitV8.refresh());
  await page.evaluate(()=>window.dispatchEvent(new CustomEvent('gritfit:speech',{detail:{source:'tts',status:'speech_done'}})));
  checks.push('Audio level preserves speaking state, interruption clears pose, reduced motion stops movement');
- await page.screenshot({path:path.join(out,'coach-390.png')});await page.getByRole('button',{name:'Close',exact:true}).click();
+ await page.screenshot({path:path.join(out,'coach-390.png')});
+ let releaseReply,markPending;
+ const replyGate=new Promise(resolve=>releaseReply=resolve),pendingReply=new Promise(resolve=>markPending=resolve);
+ let lateSpeaking=0;
+ const countSpeech=request=>{try{if(request.postDataJSON()?.action==='speak')lateSpeaking++;}catch{}};
+ const delayReply=async route=>{const body=route.request().postDataJSON();if(body?.action==='api'&&body.path==='/v8/coach'){markPending();await replyGate;}await route.continue();};
+ page.on('request',countSpeech);await page.route('**/bridge',delayReply);
+ await page.locator('#g8-chat-input').fill('What is next?');await page.locator('#g8-chat [type=submit]').click();await pendingReply;
+ await page.getByRole('button',{name:'Close',exact:true}).click();assert.equal(await page.locator('#g8-layer .g8-sheet').count(),0);
+ const received=page.waitForResponse(r=>r.url().endsWith('/bridge')&&r.request().postDataJSON()?.path==='/v8/coach');releaseReply();await received;
+ await page.evaluate(()=>window.GritfitV8.refresh());
+ assert.equal(lateSpeaking,0);await page.unroute('**/bridge',delayReply);page.off('request',countSpeech);
+ checks.push('Close remains responsive during a pending reply and prevents late speech');
  await page.locator('.g8-nav [data-id=you]').click();await page.locator('#g8-settings [name=appearance]').selectOption('dark');await page.getByRole('button',{name:'Save preferences',exact:true}).click();
  await page.waitForFunction(()=>document.documentElement.dataset.theme==='dark');checks.push('Saved dark appearance');
  await page.locator('.g8-nav [data-id=today]').click();await page.evaluate(()=>window.scrollTo(0,0));await page.screenshot({path:path.join(out,'today-dark-390.png')});

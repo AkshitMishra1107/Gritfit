@@ -66,9 +66,26 @@ class LocalUiInstrumentedTest {
             expect("document.querySelector('#g8-chat')")
             js("document.querySelector('#g8-chat-input').value='I am feeling low';document.querySelector('#g8-chat button').click()")
             expect("document.querySelector('#g8-coach-log').innerText.includes('I am feeling low')")
+            expect("!document.querySelector('#g8-chat button').disabled")
+            // Hold one real rules response to exercise closing while a reply is
+            // pending. No carrier or speech provider is involved in this fixture.
+            js("""window.qaOriginalNative=window.GritfitNative;window.qaSpeakCount=0;window.qaSettled=false;
+                window.GritfitNative={available:window.qaOriginalNative.available,request:function(action,values){
+                    if(action==='speak'){window.qaSpeakCount++;}
+                    if(action==='api'&&values.path==='/v8/coach')return new Promise(function(resolve){
+                        window.qaRelease=function(){window.qaOriginalNative.request(action,values).then(function(result){resolve(result);setTimeout(function(){window.qaSettled=true},50)})};
+                    });
+                    return window.qaOriginalNative.request(action,values);
+                }};
+                document.querySelector('#g8-chat-input').value='What is next?';document.querySelector('#g8-chat button').click();""")
+            expect("typeof window.qaRelease==='function'")
             runner.runOnMainSync { (screen as FullAppActivity).onBackPressedDispatcher.onBackPressed() }
             expect("!document.querySelector('#g8-layer .g8-sheet')")
             assertTrue(!screen.isFinishing)
+            js("window.qaRelease()")
+            expect("window.qaSettled")
+            assertTrue("A closed coach must not start delayed speech",js("window.qaSpeakCount===0")=="true")
+            js("window.GritfitNative=window.qaOriginalNative")
             js("location.hash='you'")
             expect("document.querySelector('#g8-settings')")
             js("document.querySelector('#g8-settings [name=appearance]').value='dark';document.querySelector('#g8-settings [name=coach_character][value=pip]').checked=true;document.querySelector('#g8-settings .primary').click()")
