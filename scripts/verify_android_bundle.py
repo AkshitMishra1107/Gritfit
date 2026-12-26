@@ -18,7 +18,7 @@ def verify(path):
     with ZipFile(path) as apk:
         require(apk.testzip() is None, "Damaged APK archive")
         names = set(apk.namelist())
-        web = ["index.html", "app.js", "android.js", "app-v4.js", "v4.css", "privacy.html", "terms.html"]
+        web = ["index.html", "app.js", "android.js", "app-v4.js", "app-v8.js", "v4.css", "v8.css", "privacy.html", "terms.html"]
         web.extend(f"assets/coach-{coach}.png" for coach in ("bumi", "nori", "pip"))
         for relative in web:
             actual = apk.read("assets/" + relative)
@@ -37,7 +37,7 @@ def verify(path):
             if is_zipfile(data):
                 with ZipFile(data) as archive:
                     bundled.update(archive.namelist())
-        for module in ("offline_api", "commitment_v4", "domain"):
+        for module in ("offline_api", "commitment_v4", "routines_v8", "domain"):
             require(any(p.startswith(f"backend/{module}.py") for p in bundled),
                     f"Missing phone module: {module}")
         require(any("tzdata/zoneinfo/Asia/Kolkata" in p for p in bundled), "No Indian time zone data")
