@@ -21,7 +21,7 @@ class LocalVisionInstrumentedTest {
         val bitmap=Bitmap.createBitmap(480,640,Bitmap.Config.ARGB_8888).apply { eraseColor(Color.LTGRAY) }
         val labeler=ImageLabeling.getClient(ImageLabelerOptions.DEFAULT_OPTIONS)
         val equipment=equipmentLabeler()
-        val poseDetector=PoseDetection.getClient(PoseDetectorOptions.Builder().setDetectorMode(PoseDetectorOptions.SINGLE_IMAGE_MODE).build())
+        val poseDetector=PoseDetection.getClient(workoutPoseOptions())
         try {
             val input=InputImage.fromBitmap(bitmap,0)
             val labels=Tasks.await(labeler.process(input),30,TimeUnit.SECONDS) +

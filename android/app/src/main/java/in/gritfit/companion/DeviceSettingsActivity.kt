@@ -30,7 +30,7 @@ class DeviceSettingsActivity : ComponentActivity() {
     private val requestNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         getSharedPreferences("gritfit_worker", MODE_PRIVATE).edit().putBoolean("reminders_enabled", granted).apply()
         BackgroundWork.configure(this)
-        status.text = if (granted) "Phone reminders enabled. Delivery is best effort and needs server access." else "Phone reminders are off. You can enable them in Android Settings."
+        status.text = if (granted) "Phone reminders enabled. Android power settings can affect delivery." else "Phone reminders are off. You can enable them in Android Settings."
         render()
     }
 
@@ -98,6 +98,13 @@ class DeviceSettingsActivity : ComponentActivity() {
         }
         toggle("Read reminders aloud with the phone's voice", "voice_reminders")
         text("Spoken reminders use an installed offline Android voice. They may be heard by people nearby. They respect silent mode and 9 PM–8 AM quiet hours. Android can delay background work. Phone reminders work without internet; optional server mode needs its host to be reachable.", 14f)
+        text(if(ScheduleAlarms.exactAllowed(this)) "Precise alarm access is available. Device power settings can still affect reminders." else "Precise alarms are unavailable. Android may delay reminders.",14f)
+        button("Send a test reminder in ten seconds") {
+            status.text=try { ScheduleAlarms.test(this);"Test scheduled. Lock your phone to check the private preview." } catch(e:Exception) { e.message ?: "Enable notifications first." }
+        }
+        if(Build.VERSION.SDK_INT>=31)button("Alarms and reminders access") { startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).setData(android.net.Uri.parse("package:"+packageName))) }
+        button("Phone battery settings") { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+        text("If your phone has a separate autostart setting, review Gritfit there if reminders fail. Test reminders before relying on them.",14f)
         button("Android notification settings") {
             startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
         }
@@ -113,6 +120,7 @@ class DeviceSettingsActivity : ComponentActivity() {
         super.onResume()
         if (::secrets.isInitialized) {
             if (UsageCollector.hasPermission(this)) secrets.startObserving() else secrets.stopObserving()
+            ScheduleAlarms.enqueueRebuild(this)
         }
     }
 }

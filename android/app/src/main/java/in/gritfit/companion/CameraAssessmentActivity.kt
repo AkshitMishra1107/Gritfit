@@ -36,6 +36,13 @@ internal fun equipmentLabeler() = ImageLabeling.getClient(
         .setConfidenceThreshold(.50f).setMaxResultCount(3).build()
 )
 
+// Single-photo checks favour predictable CPU execution over a GPU probe, which
+// can crash inside the vendor pipeline on older Android graphics drivers.
+internal fun workoutPoseOptions() = PoseDetectorOptions.Builder()
+    .setDetectorMode(PoseDetectorOptions.SINGLE_IMAGE_MODE)
+    .setPreferredHardwareConfigs(PoseDetectorOptions.CPU)
+    .build()
+
 /** In-memory capture only. There is no file output, gallery route or image serialization. */
 class CameraAssessmentActivity : ComponentActivity() {
     private lateinit var preview: PreviewView
@@ -45,10 +52,12 @@ class CameraAssessmentActivity : ComponentActivity() {
     private var provider: ProcessCameraProvider? = null
     private var bitmap: Bitmap? = null
     private var working = false
+    private var inferencePending = false
+    private var modelsReleased = false
     private var lens = CameraSelector.LENS_FACING_BACK
     private val labeler by lazy { ImageLabeling.getClient(ImageLabelerOptions.Builder().setConfidenceThreshold(.4f).build()) }
     private val equipment by lazy { equipmentLabeler() }
-    private val poses by lazy { PoseDetection.getClient(PoseDetectorOptions.Builder().setDetectorMode(PoseDetectorOptions.SINGLE_IMAGE_MODE).build()) }
+    private val poses by lazy { PoseDetection.getClient(workoutPoseOptions()) }
     private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) bindCamera() else finishAssessment("uncertain","Camera permission is needed for a new check-in photo.")
     }
@@ -97,11 +106,13 @@ class CameraAssessmentActivity : ComponentActivity() {
                     bitmap=image.toBitmap()
                     val input=InputImage.fromBitmap(checkNotNull(bitmap),image.imageInfo.rotationDegrees)
                     image.close()
+                    inferencePending=true
                     val labels=labeler.process(input)
                     val pose=poses.process(input)
                     val objects=equipment.process(input)
                     Tasks.whenAllComplete(labels,pose,objects).addOnCompleteListener {
-                        if(isFinishing || isDestroyed){discardBitmap();return@addOnCompleteListener}
+                        inferencePending=false
+                        if(isFinishing || isDestroyed){discardBitmap();releaseModels();return@addOnCompleteListener}
                         if(!labels.isSuccessful || !pose.isSuccessful){discardBitmap();finishAssessment("uncertain","The local AI assessment was unavailable. Your photo was discarded; try again.");return@addOnCompleteListener}
                         val joints=listOf(PoseLandmark.LEFT_SHOULDER,PoseLandmark.RIGHT_SHOULDER,PoseLandmark.LEFT_HIP,PoseLandmark.RIGHT_HIP,PoseLandmark.LEFT_KNEE,PoseLandmark.RIGHT_KNEE,PoseLandmark.LEFT_ANKLE,PoseLandmark.RIGHT_ANKLE)
                         val visible=joints.count { (pose.result.getPoseLandmark(it)?.inFrameLikelihood ?: 0f)>=.7f }>=6
@@ -110,7 +121,7 @@ class CameraAssessmentActivity : ComponentActivity() {
                         discardBitmap()
                         finishAssessment(verdict.status,verdict.message,verdict)
                     }
-                } catch (_:Exception) { image.close();discardBitmap();finishAssessment("uncertain","This capture could not be assessed. No photo was saved.") }
+                } catch (_:Exception) { inferencePending=false;image.close();discardBitmap();finishAssessment("uncertain","This capture could not be assessed. No photo was saved.") }
             }
             override fun onError(error:ImageCaptureException) { discardBitmap();finishAssessment("uncertain","The camera capture failed. No photo was saved.") }
         })
@@ -127,5 +138,6 @@ class CameraAssessmentActivity : ComponentActivity() {
             .put("message",message).put("assessment",assessment)
         setResult(RESULT_OK,Intent().putExtra("assessment",output.toString()));finish()
     }
-    override fun onDestroy() { provider?.unbindAll(); if(!working)discardBitmap(); labeler.close();equipment.close();poses.close();super.onDestroy() }
+    private fun releaseModels(){if(modelsReleased||inferencePending)return;modelsReleased=true;labeler.close();equipment.close();poses.close()}
+    override fun onDestroy() { provider?.unbindAll();if(!inferencePending)discardBitmap();releaseModels();super.onDestroy() }
 }

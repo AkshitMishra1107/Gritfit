@@ -30,13 +30,14 @@ object OfflineReminderVoice {
             val preferences=context.getSharedPreferences("gritfit_voice",Context.MODE_PRIVATE)
             val gender=preferences.getString("gender","female")
             val candidates=tts.voices?.filter { !it.isNetworkConnectionRequired && it.locale.language=="en" }.orEmpty()
-            val offline=candidates.firstOrNull {
+            val voiceId=preferences.getString("voice_id","").orEmpty()
+            val offline=(if(voiceId.isNotBlank())candidates.firstOrNull { it.name==voiceId } else candidates.firstOrNull {
                 val name=it.name.lowercase();if(gender=="female")name.contains("female")else name.contains("male")&&!name.contains("female")
-            } ?: candidates.sortedByDescending { it.quality }.firstOrNull() ?: return@withContext
+            }) ?: return@withContext
             if (tts.setVoice(offline) != TextToSpeech.SUCCESS) return@withContext
             val energetic=preferences.getString("style","warm")=="energetic"
-            tts.setSpeechRate(if(energetic)1.05f else .88f)
-            tts.setPitch(if(energetic)1.06f else .98f)
+            tts.setSpeechRate(if(energetic)1.02f else .94f)
+            tts.setPitch(1.0f)
             withTimeoutOrNull(20000) {
                 suspendCancellableCoroutine<Unit> { continuation ->
                     val completed = AtomicBoolean(false)
@@ -49,7 +50,7 @@ object OfflineReminderVoice {
                         override fun onError(utteranceId: String?, errorCode: Int) { finished() }
                     })
                     continuation.invokeOnCancellation { tts.stop() }
-                    if (tts.speak(text.take(400),TextToSpeech.QUEUE_FLUSH,null,"gritfit-reminder") == TextToSpeech.ERROR) finished()
+                    if (tts.speak(SpokenValues.normalize(text.take(400)),TextToSpeech.QUEUE_FLUSH,null,"gritfit-reminder") == TextToSpeech.ERROR) finished()
                 }
             }
         } finally { engine?.stop(); engine?.shutdown() }

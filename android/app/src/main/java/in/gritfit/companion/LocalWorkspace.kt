@@ -71,7 +71,7 @@ class LocalWorkspace(context: Context, private val now: () -> Instant = { Instan
         val result = JSONObject(engine.callAttr("handle",read(),request.toString(),now().toString()).toString())
         if (result.optBoolean("persist",true)) {
             write(result.getJSONObject("workspace"))
-            if(result.getInt("status") in 200..299 && ((path=="/account" && method=="DELETE") || (path=="/import" && method=="POST"))) {
+            if(result.getInt("status") in 200..299 && ((path in setOf("/account","/account/reset","/v8/account") && method=="DELETE") || (path in setOf("/import","/v8/import") && method=="POST"))) {
                 // A restored/reset profile must explicitly re-enable permissions
                 // and recipient transport; old opt-ins never silently carry over.
                 BackgroundWork.forget(context)

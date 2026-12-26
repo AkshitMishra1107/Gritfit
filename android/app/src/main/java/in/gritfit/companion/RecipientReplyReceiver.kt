@@ -21,8 +21,10 @@ class RecipientReplyReceiver:BroadcastReceiver() {
         val pending=goAsync()
         executor.execute { try {
             val workspace=LocalWorkspace(context);val config=workspace.device("/device/sms-config")
-            if(config.optBoolean("enabled") && SmsReplyPolicy.samePhone(config.optString("phone"),phone)) {
-                workspace.device("/device/recipient-reply",JSONObject().put("phone",phone).put("text",text))
+            val groups=config.optJSONArray("groups")
+            val known=SmsReplyPolicy.samePhone(config.optString("phone"),phone) || (0 until (groups?.length() ?: 0)).any { i -> val g=groups!!.getJSONObject(i);SmsReplyPolicy.samePhone(g.optString("recipient_phone",g.optString("phone")),phone) }
+            if(config.optBoolean("enabled") && known) {
+                workspace.device("/device/recipient-reply",JSONObject().put("phone",phone).put("text",text).put("sender",phone).put("body",text))
             }
         }catch(_:Exception){}finally{pending.finish()} }
     }

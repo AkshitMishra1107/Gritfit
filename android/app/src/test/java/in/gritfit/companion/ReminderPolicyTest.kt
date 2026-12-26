@@ -20,4 +20,10 @@ class ReminderPolicyTest {
         assertFalse(ReminderPolicy.validId("line\nbreak"))
         assertFalse(ReminderPolicy.validId("x".repeat(161)))
     }
+    @Test fun pastAndBoundaryAlarmsAreExcludedAfterReschedule() {
+        assertFalse(ReminderPolicy.shouldSchedule("session:open",999,1000))
+        assertFalse(ReminderPolicy.shouldSchedule("session:open",1000,1000))
+        assertTrue(ReminderPolicy.shouldSchedule("session:open",1001,1000))
+        assertFalse(ReminderPolicy.shouldSchedule("",1001,1000))
+    }
 }

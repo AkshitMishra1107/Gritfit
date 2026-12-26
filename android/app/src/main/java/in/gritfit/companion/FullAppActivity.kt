@@ -82,7 +82,7 @@ class FullAppActivity : ComponentActivity() {
     private val coachVoice by lazy { CoachVoice(this) { detail -> runOnUiThread {
         if(trustedPage()) {
             web?.evaluateJavascript("window.dispatchEvent(new CustomEvent('gritfit:speech',{detail:"+detail.toString()+"}));",null)
-            if(detail.optString("source")=="tts") {
+            if(detail.optString("source")=="tts" && detail.optString("status") in setOf("speaking","speech_done","error")) {
                 val voice=JSONObject(detail.toString()).put("status",when(detail.optString("status")){"speaking"->"speaking";"speech_done"->"done";else->"error"})
                 web?.evaluateJavascript("window.dispatchEvent(new CustomEvent('gritfit:voice',{detail:"+voice.toString()+"}));",null)
             }
@@ -160,8 +160,15 @@ class FullAppActivity : ComponentActivity() {
         applyAppearance(getSharedPreferences("gritfit_ui",MODE_PRIVATE).getString("appearance","system").orEmpty())
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (web?.canGoBack() == true) web?.goBack() else {
-                    isEnabled = false; onBackPressedDispatcher.onBackPressed(); isEnabled = true
+                fun navigateBack() {
+                    if (web?.canGoBack() == true) web?.goBack() else {
+                        isEnabled = false; onBackPressedDispatcher.onBackPressed(); isEnabled = true
+                    }
+                }
+                val current=web
+                if(current==null || !trustedPage()){navigateBack();return}
+                current.evaluateJavascript("(function(){var close=document.querySelector('#g8-layer .g8-sheet [data-act=close]');if(!close)return false;close.click();return true;})()") { closed ->
+                    if(web===current && !isFinishing && closed!="true")navigateBack()
                 }
             }
         })
@@ -176,8 +183,12 @@ class FullAppActivity : ComponentActivity() {
         if (server.isNotEmpty()) web?.loadUrl(appAddress(notificationRoute(intent)))
     }
 
-    private fun notificationRoute(intent: Intent): String =
-        when(intent.getStringExtra("route")){"coach"->"coach";"schedule","plan"->"plan";else->"today"}
+    private fun notificationRoute(intent: Intent): String {
+        val route=when(intent.getStringExtra("route")){"coach"->"coach";"schedule","plan"->"plan";else->"today"}
+        val session=intent.getStringExtra("session_id").orEmpty()
+        val action=intent.getStringExtra("session_action").orEmpty().takeIf { it in setOf("start","move","unwell") } ?: ""
+        return if(session.matches(Regex("[A-Za-z0-9_-]{1,160}"))) route+"?session="+Uri.encode(session)+"&action="+action else route
+    }
     private fun px(value: Int) = (value * resources.displayMetrics.density).toInt()
     @Suppress("DEPRECATION")
     private fun applyAppearance(mode:String) {
@@ -452,9 +463,26 @@ class FullAppActivity : ComponentActivity() {
                     val windowId=request.getString("window_id");val activity=ActivityEvidencePolicy.normalize(request.getString("activity"));val phase=request.getString("phase")
                     require(windowId.matches(Regex("[A-Za-z0-9_-]{1,160}")) && activity in setOf("gym","home","walk","run","custom") && phase in setOf("start","end")){"Choose a current session and activity before capturing."}
                     captureRequest=CaptureRequest(id,reply,windowId,activity,phase)
-                    try{capturePhoto.launch(Intent(this,CameraAssessmentActivity::class.java).putExtra("window_id",windowId).putExtra("activity",activity).putExtra("phase",phase))}
-                    catch(e:Exception){captureRequest=null;throw e}
+                    lifecycleScope.launch {
+                        try {
+                            val detail=withContext(Dispatchers.IO) { LocalWorkspace(this@FullAppActivity).device("/device/session",JSONObject().put("window_id",windowId)) }
+                            val trustedSession=detail.optJSONObject("session") ?: detail
+                            val trustedActivity=ActivityEvidencePolicy.normalize(trustedSession.optString("photo_context",trustedSession.optString("activity")))
+                            require(trustedActivity==activity) { "Open the correct session before capturing." }
+                            check(trustedPage() && captureRequest?.id==id) { "The camera request is no longer active." }
+                            captureRequest=CaptureRequest(id,reply,windowId,trustedActivity,phase)
+                            capturePhoto.launch(Intent(this@FullAppActivity,CameraAssessmentActivity::class.java).putExtra("window_id",windowId).putExtra("activity",trustedActivity).putExtra("phase",phase))
+                        } catch(e:Exception) {
+                            captureRequest=null
+                            if(e is CancellationException)throw e
+                            respond(reply,id,null,e.message ?: "The selected session could not open its camera check.")
+                        }
+                    }
                 }
+                "voice_catalog" -> { coachVoice.catalog { result,error -> respond(reply,id,result,error) } }
+                "reminder_test" -> { ScheduleAlarms.test(this);respond(reply,id,JSONObject().put("scheduled",true).put("delay_seconds",10)) }
+                "reminder_settings" -> { startActivity(Intent(this,DeviceSettingsActivity::class.java));respond(reply,id,JSONObject().put("opened",true)) }
+                "settle_up" -> settleUp(request.getString("agreement_id"),id,reply)
                 "speech_start" -> {
                     check(speechPermissionReply==null && mediaPermission==null){"Finish the current microphone request first."}
                     if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED){coachVoice.start();respond(reply,id,JSONObject().put("listening",true))}
@@ -464,10 +492,15 @@ class FullAppActivity : ComponentActivity() {
                 "speak" -> {
                     val gender=request.optString("voice_gender","female").lowercase();val style=request.optString("voice_style","warm").lowercase()
                     require(gender in setOf("male","female") && style in setOf("warm","energetic")){"Choose a supported voice preference."}
-                    getSharedPreferences("gritfit_voice",MODE_PRIVATE).edit().putString("gender",gender).putString("style",style).apply()
-                    coachVoice.speak(request.getString("text"),gender,style){ result,error -> respond(reply,id,result,error) }
+                    getSharedPreferences("gritfit_voice",MODE_PRIVATE).edit().putString("gender",gender).putString("style",style).putString("voice_id",request.optString("voice_id")).apply()
+                    coachVoice.speak(request.getString("text"),gender,style,request.optString("voice_id").takeIf { it.isNotBlank() }){ result,error -> respond(reply,id,result,error) }
                 }
                 "stop_speaking" -> {coachVoice.stopSpeaking();respond(reply,id,JSONObject().put("stopped",true))}
+                "sms_preview" -> {
+                    val text=request.getString("text");require(text.length in 1..1000) { "Choose a prepared agreement message." }
+                    val parts=android.telephony.SmsManager.getDefault().divideMessage(text).size
+                    respond(reply,id,JSONObject().put("parts",parts).put("max_parts",SmsPartsPolicy.MAX_PARTS).put("supported",parts<=SmsPartsPolicy.MAX_PARTS))
+                }
                 "sms_setup" -> {check(onDevice){"Friend SMS is available in the phone workspace."};startActivity(Intent(this,SmsSetupActivity::class.java));respond(reply,id,AccountabilitySms.capability(this))}
                 "sms_process" -> {
                     check(onDevice){"Friend SMS is available in the phone workspace."}
@@ -478,7 +511,15 @@ class FullAppActivity : ComponentActivity() {
                     lifecycleScope.launch {
                         try {
                             val result = withContext(Dispatchers.IO) { LocalWorkspace(this@FullAppActivity).request(request,false) }
-                            if(result.getInt("status") in 200..299 && request.optString("path") in setOf("/account","/account/reset","/import")){BackgroundWork.forget(this@FullAppActivity);coachVoice.stop();coachVoice.stopSpeaking()}
+                            if(result.getInt("status") in 200..299 && request.optString("path")=="/v8/settings") {
+                                result.optJSONObject("body")?.optJSONObject("state")?.optJSONObject("preferences")?.let { settings ->
+                                    getSharedPreferences("gritfit_worker",MODE_PRIVATE).edit().putBoolean("voice_reminders",settings.optBoolean("spoken_reminders")).apply()
+                                }
+                            }
+                            if(result.getInt("status") in 200..299 && request.optString("path") in setOf("/account","/account/reset","/import","/v8/account","/v8/import")){BackgroundWork.forget(this@FullAppActivity);coachVoice.stop();coachVoice.stopSpeaking()}
+                            if(result.getInt("status") in 200..299 && request.optString("method","GET")!="GET") {
+                                ScheduleAlarms.enqueueRebuild(this@FullAppActivity);BackgroundWork.refreshSms(this@FullAppActivity)
+                            }
                             respond(reply,id,result)
                         } catch (error: Exception) {
                             if (error is CancellationException) throw error
@@ -542,6 +583,27 @@ class FullAppActivity : ComponentActivity() {
         if (UsageCollector.hasPermission(this)) DeviceSecrets(this).startObserving() else DeviceSecrets(this).stopObserving()
         BackgroundWork.refreshReminders(this)
     }
+    private fun settleUp(agreementId:String,id:String,reply:AppReply) {
+        require(agreementId.matches(Regex("[A-Za-z0-9_-]{1,160}"))) { "Choose a current agreement." }
+        lifecycleScope.launch {
+            try {
+                val value=withContext(Dispatchers.IO) { LocalWorkspace(this@FullAppActivity).device("/device/settlement",JSONObject().put("agreement_id",agreementId)) }
+                val upi=value.optString("upi_id");val amount=value.optLong("amount_rupees",0)
+                require(upi.matches(Regex("[A-Za-z0-9._-]{2,100}@[A-Za-z0-9.-]{2,80}")) && amount in 1..1000000) { "Check your friend's UPI ID and the amount in the agreement." }
+                val name=value.optString("recipient_name","Your friend").take(80)
+                AlertDialog.Builder(this@FullAppActivity).setTitle("Open your UPI app?")
+                    .setMessage("Payee: "+name+"\nUPI ID: "+upi+"\nAmount: INR "+amount+"\n\nReview the payee again in your payment app. Gritfit does not verify payment or transfer money automatically.")
+                    .setNegativeButton("Cancel") { _,_ -> respond(reply,id,JSONObject().put("opened",false)) }
+                    .setPositiveButton("Review in UPI app") { _,_ ->
+                        val uri=Uri.Builder().scheme("upi").authority("pay").appendQueryParameter("pa",upi).appendQueryParameter("pn",name)
+                            .appendQueryParameter("am",amount.toString()).appendQueryParameter("cu","INR").appendQueryParameter("tn","Gritfit agreement").build()
+                        try { startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW,uri),"Choose payment app"));respond(reply,id,JSONObject().put("opened",true).put("verified",false)) }
+                        catch(_:Exception) { respond(reply,id,null,"No UPI app is available. Your ledger has not changed.") }
+                    }.setOnCancelListener { respond(reply,id,JSONObject().put("opened",false)) }.show()
+            } catch(e:Exception) { if(e is CancellationException)throw e;respond(reply,id,null,e.message ?: "Settlement is unavailable.") }
+        }
+    }
+
     override fun onPause() { coachVoice.stop();coachVoice.stopSpeaking();web?.onPause(); CookieManager.getInstance().flush(); super.onPause() }
     override fun onDestroy() {
         localPort?.close(); localPort = null

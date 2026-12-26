@@ -23,6 +23,8 @@ object BackgroundWork {
             manager.cancelUniqueWork("gritfit_reminders")
             manager.cancelUniqueWork("gritfit_reminders_now")
         }
+        if (WorkspaceMode.local(context) && preferences.getBoolean("reminders_enabled",false)) ScheduleAlarms.enqueueRebuild(context)
+        else ScheduleAlarms.clear(context)
         if(WorkspaceMode.local(context) && context.getSharedPreferences("gritfit_sms",Context.MODE_PRIVATE).getBoolean("enabled",false)) {
             manager.enqueueUniquePeriodicWork("gritfit_sms",ExistingPeriodicWorkPolicy.UPDATE,
                 PeriodicWorkRequestBuilder<AccountabilitySmsWorker>(15,TimeUnit.MINUTES).build())
@@ -36,6 +38,13 @@ object BackgroundWork {
             WorkManager.getInstance(context).enqueueUniqueWork("gritfit_reminders_now", ExistingWorkPolicy.KEEP,
                 OneTimeWorkRequestBuilder<ReminderWorker>().setConstraints(constraints(context)).build())
         }
+    }
+
+    fun scheduleSms(context:Context,at:String) {
+        val instant=runCatching { java.time.Instant.parse(at) }.getOrNull() ?: return
+        val delay=maxOf(1000L,instant.toEpochMilli()-System.currentTimeMillis())
+        WorkManager.getInstance(context).enqueueUniqueWork("gritfit_sms_due",ExistingWorkPolicy.REPLACE,
+            OneTimeWorkRequestBuilder<AccountabilitySmsWorker>().setInitialDelay(delay,TimeUnit.MILLISECONDS).build())
     }
 
     fun refreshSms(context:Context) {
@@ -53,6 +62,9 @@ object BackgroundWork {
         manager.cancelUniqueWork("gritfit_reminders_now")
         manager.cancelUniqueWork("gritfit_sms")
         manager.cancelUniqueWork("gritfit_sms_now")
+        ScheduleAlarms.clear(context)
+        manager.cancelUniqueWork("gritfit_sms_due")
+        manager.cancelUniqueWork("gritfit_schedule_rebuild")
         ReminderNotifications.clear(context)
     }
 }

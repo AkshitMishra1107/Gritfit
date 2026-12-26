@@ -23,9 +23,11 @@ class SmsSetupActivity:ComponentActivity() {
         val layout=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(30,36,30,30)}
         fun paragraph(value:String){layout.addView(TextView(this).apply{text=value;textSize=16f;setPadding(0,12,0,12)})}
         paragraph("Your friend needs no Gritfit app")
-        paragraph("Gritfit uses this phone's SIM to send only prepared pledge/invitation/closure messages to your chosen friend. Your carrier may charge for SMS. This app cannot guarantee a free SMS allowance. Your friend's JOIN/CLOSE reply uses their own SMS plan and may cost them; agree with them before enabling.")
-        paragraph("Receive-SMS permission checks NEW incoming messages only for the chosen friend's exact GFIT JOIN/CLOSE reply code. Unrelated messages are immediately discarded, never stored or logged. Gritfit does not read your SMS history.")
-        val allowance=CheckBox(this).apply{text="My selected SIM has an included SMS allowance, and I agree to use it for these messages."};layout.addView(allowance)
+        paragraph("You can have more than one accepted agreement. Each message and reply belongs to the selected agreement. On dual-SIM phones, choose the default SMS SIM in Android settings before enabling sending.")
+        paragraph("Gritfit uses this phone's SIM to send only prepared accepted agreement messages to your chosen friend. Your carrier may charge for SMS. This app cannot guarantee a free SMS allowance. Your friend's JOIN/CLOSE/STOP/DONE reply uses their own SMS plan and may cost them; agree with them before enabling.")
+        paragraph("Receive-SMS permission checks NEW incoming messages only for the chosen friend's exact GFIT JOIN/CLOSE/STOP/DONE reply code. Unrelated messages are immediately discarded, never stored or logged. Gritfit does not read your SMS history.")
+        paragraph("Short updates generally use one SMS. A complete agreement invitation may use up to six parts so no accepted terms are silently cut off. The app can preview the actual part count before sending.")
+        val allowance=CheckBox(this).apply{text="My selected SIM includes SMS. I agree that a full invitation can use up to six SMS parts, and every part uses my carrier allowance."};layout.addView(allowance)
         layout.addView(Button(this).apply{text="Enable with Android permission";setOnClickListener {
             if(!allowance.isChecked){status.text="Confirm the SIM allowance and the above message access first.";return@setOnClickListener}
             permissions.launch(arrayOf(Manifest.permission.SEND_SMS,Manifest.permission.RECEIVE_SMS))

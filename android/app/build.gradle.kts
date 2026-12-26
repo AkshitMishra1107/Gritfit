@@ -4,7 +4,7 @@ val bundledPython = layout.buildDirectory.dir("generated/gritfit/python")
 val bundledAssets = layout.buildDirectory.dir("generated/gritfit/assets")
 val bundleGritfitPython by tasks.registering(Sync::class) {
     from("../../backend") {
-        include("__init__.py", "domain.py", "local_coach.py", "insights.py", "outcomes.py", "config.py", "offline_api.py", "commitment_v4.py")
+        include("__init__.py", "domain.py", "local_coach.py", "insights.py", "outcomes.py", "config.py", "offline_api.py", "commitment_v4.py", "routines_v8.py")
         into("backend")
     }
     into(bundledPython)
@@ -33,8 +33,8 @@ android {
         applicationId = "in.gritfit.companion"
         minSdk = 28
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.4.0"
+        versionCode = 8
+        versionName = "0.8.0"
         ndk { abiFilters += if (providers.gradleProperty("gritfitEmulator").orNull == "true") listOf("x86_64") else listOf("arm64-v8a", "armeabi-v7a") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
