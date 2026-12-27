@@ -498,7 +498,10 @@ class FullAppActivity : ComponentActivity() {
                     require(clientTurnId.matches(Regex("[A-Za-z0-9_-]{0,100}"))){"Invalid conversation request."}
                     lifecycleScope.launch {
                         try {val result=withContext(Dispatchers.IO){gnaniAssistant.query(words,sessionId,clientTurnId)};respond(reply,id,result)}
-                        catch(e:Exception){if(e is CancellationException)throw e;respond(reply,id,null,e.message ?: "Your coach could not finish. Please try again.")}
+                        catch(e:Exception){
+                            if(e is CancellationException)respond(reply,id,JSONObject().put("status",409).put("body",JSONObject().put("detail","This coach turn was cancelled.")))
+                            else respond(reply,id,null,e.message ?: "Your coach could not finish. Please try again.")
+                        }
                     }
                 }
                 "coach_cancel" -> {gnaniAssistant.cancel(request.optString("client_turn_id").takeIf { it.isNotBlank() });respond(reply,id,JSONObject().put("cancelled",true))}

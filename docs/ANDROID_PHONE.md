@@ -5,13 +5,13 @@
 1. Copy only the signed `dist/gritfit.apk` to your ARM Android 9 or newer phone. Open it in Files. If Android asks, allow that file manager to install this package, then turn the permission back off. An older debug build may have a different signature. Export anything you need before removing it. A server profile and a standalone profile are separate.
 2. Enter your name without signup. In **My plan**, add a scheduled or flexible routine. You can review an editable suggestion from a short English description or use the form. Choose the activity, goal, reason, days and local times. Create separate routines for different activities. Leave the pledge off for the first trial.
 3. Swipe the curved date strip or tap a day on **Today**. Use the calendar for a larger jump. Personal activities offer **Done** and **Undo**. Photo-based pledged sessions use fresh in-app start and end photos. There is no compulsory timer. At the gym, frame equipment without including other people. At home, include a clear exercise pose. Outdoors, include your shoes and the path.
-4. **My plan** contains visible routine and schedule editors, agreement details and protected rest. Preview a one-session or repeating schedule change before applying it. Existing history and accepted obligations are preserved. **Progress** shows one cell per actual day of the selected month with routine and pledge filters. **You** controls the coach, actual installed voice selection, appearance, reduced motion, usage access, reminders and backups.
+4. **My plan** contains visible routine and schedule editors, agreement details and protected rest. Preview a one-session or repeating schedule change before applying it. Existing history and accepted obligations are preserved. **Progress** shows one cell per actual day of the selected month with routine and pledge filters. **You** controls the coach, Gnani setup and voice previews, device voice selection, appearance, reduced motion, usage access, reminders and backups.
 
 ## What stays local
 
 ### Copy by USB to the Huawei P20 Lite
 
-Connect the phone with a data-capable USB cable, unlock it and choose File transfer on the phone. Copy `dist/gritfit-0.8.0.apk` into its Download folder using Windows File Explorer. Open the APK from the phone's Files app. USB debugging is not needed for this method. Keep an existing signed installation and install this as an update when Android offers that option. If Android reports a signature conflict, export the old app's records before considering removal.
+Connect the phone with a data-capable USB cable, unlock it and choose File transfer on the phone. Copy `dist/gritfit-0.9.0.apk` into its Download folder using Windows File Explorer. Open the APK from the phone's Files app. USB debugging is not needed for this method. Keep an existing signed installation and install this as an update when Android offers that option. If Android reports a signature conflict, export the old app's records before considering removal.
 
 For the first trial, set up a personal activity, use Done and Undo, edit its schedule, and preview an actual available voice in You. Then test a camera check-in and a test reminder. A SIM is only needed when testing SMS with a consenting recipient. There is no server to keep running after copying the APK.
 
@@ -23,11 +23,19 @@ The optional laptop helper shares only the signed APK and stops after two hours.
 
 After installation the laptop can be turned off. A SIM is needed only for the optional SMS agreement. Choose a working default SMS SIM in Android settings if you have two, confirm its included SMS allowance and ask the friend to check their reply costs.
 
-The APK bundles the interface, scheduling rules, coach dialogue, time zones, image labeling, pose detection and equipment classifier. It needs no server login, payment card, API key or laptop. The encrypted workspace uses Android Keystore. A camera check-in uses memory and discards the image. The app keeps assessment outcomes and times. There is no gallery upload. A still photo can suggest activity context but cannot establish effort, duration, identity or whether a picture is being replayed.
+The APK bundles the interface, scheduling rules, offline coach replies, time zones, image labeling, pose detection and equipment classifier. Essential local features need no server login, payment card, API key or laptop. Optional contextual Gnani AI and natural voice need internet access, a personal key and available free credits. The encrypted workspace uses Android Keystore. A camera check-in uses memory and discards the image. The app keeps assessment outcomes and times. There is no gallery upload. A still photo can suggest activity context but cannot establish effort, duration, identity or whether a picture is being replayed.
 
-The coach is English and rule-based. A small conversation panel expands without losing its context or transcript. Tap to talk, then tap to stop. The phone's speech recognizer may require a network connection. Android supplies the available offline speaking voices. Preview and select an actual installed voice in **You**. Android does not reliably identify voice gender. If a requested voice cannot be identified or is no longer installed, the app explains this rather than silently substituting it. Typed chat remains available. A proposed plan change needs confirmation.
+The coach uses English. Its small conversation panel expands without losing its context or transcript. With Gnani enabled, tap to talk and tap to finish: Prisma transcribes the recording, Evon answers using relevant plan context, and Timbre speaks the reply. The character moves with actual playback levels. Closing the conversation or pressing Stop cancels the turn. A proposed plan change needs confirmation. Offline replies and device speech remain explicitly labelled fallbacks.
 
-The requested natural Indian-English Gnani voice is not bundled or approved. After the newer model failed, the signed-in studio generated a Shlok audition with Timbre v2.5. It is saved locally for owner review. This is not a working phone-side Gnani connection. Essential app use has no Gnani or AWS dependency, and no paid service is enabled.
+### Set up the natural Gnani coach
+
+1. In your Gnani account, check that free credits remain and paid billing/top-up is disabled. The free allocation is finite. Gritfit does not buy credits or enable billing.
+2. Use a new personal key with STT, TTS and LLM access. The desktop testing key needs replacement because it appeared in a tool trace. Do not send your new key in chat or put it in GitHub.
+3. On the phone, open **You → Gnani settings**. Enter the key directly in the native settings screen. Confirm the cloud-context choice and, if wanted, cloud microphone transcription. The key is encrypted on that phone and is excluded from backups and the APK.
+4. Keep the daily request cap low for testing. The default is 60 shared requests per day; a spoken conversation turn can consume three. Additional text, speech and recording limits apply. These are local limits, not a live account-balance check. Authentication, payment or quota errors disable cloud access until you explicitly reconnect.
+5. Choose warm or energetic speech and male or female voice independently of Bumi, Pip or Nori. Preview Shlok, Poorvi, Trupti or Pranav. Illness and protected rest select a warm reply. With no Gnani key, preview/select an installed device voice instead; available voices depend on the phone.
+
+Start with typed questions, then tap-to-talk. For example: “What is my next session?”, followed by “I am unwell today.” Check that the reply uses your actual plan, offers rest kindly, and requests confirmation before applying a change. Stop a reply halfway, close and reopen the conversation, and verify there is no delayed speech. No Gemini or AWS key is needed for this integration. See [iteration 009](planning/iteration-009-gnani-coach.md) for the privacy boundary and verification record.
 
 Use **You → Backup & privacy** to save a readable JSON file privately. Restoring replaces the phone workspace and requires fresh friend setup. Keep exports away from GitHub and shared drives. Removing the app can remove access to local data.
 
@@ -68,7 +76,17 @@ The build downloads a checksum-pinned [EfficientNet-Lite0 model](https://ai.goog
 
 On Windows the release identity is in `%LOCALAPPDATA%\Gritfit\signing`, outside the checkout. Back it up privately. Losing it prevents compatible signed updates. Never share the signing directory, password, local database or exported user data.
 
-## Verification for 0.8.0
+## Verification for 0.9.0
+
+The rules run passed 372 Python tests. The native JVM suite passed 45 tests. All eight Android 9 emulator tests passed, including encrypted Gnani settings, persistent usage reservations, quota disabling and the packaged coach-cancellation regression. No tests were skipped. Live Evon chat and Timbre voice-generation requests with the authorised test key returned HTTP 200; the latter returned playable WAV audio.
+
+A live Prisma transcription has not yet been verified: the browser upload stalled, while the separate command-line smoke could not resolve the provider host in this execution environment. Real microphone input, natural voice quality, Huawei background reminders, camera relevance and two-way multipart SMS remain phone acceptance checks. No carrier SMS or payment was sent during these desktop checks. A later browser-only interaction rerun was blocked by Windows resource pressure; packaged Android UI checks passed instead.
+
+The signed package is `dist/gritfit-0.9.0.apk`, also copied to `dist/gritfit.apk`. It identifies itself as version 0.9.0, code 9, requires Android API 28 or newer, targets API 35 and includes ARM64 and ARMv7 runtimes. The existing publisher identity signed it successfully; signature, current packaged source hashes, three coach assets, local rules, time zones and all offline models passed verification. The testing key is not included; enter a replacement personal key in encrypted native settings.
+
+SHA-256: `ad040c4a87260f3e1eb9b0e60492e2180adedad5f2a3fc3768203a3c40165802`. Version 0.8.0 remains preserved locally. Checkpoints are saved locally; no GitHub push was performed.
+
+## Historical verification for 0.8.0
 
 The final rules run passed 348 Python tests. The native run passed 35 JVM tests and all seven Android 9 emulator tests with no skipped tests. An additional packaged-UI run passed the regression that holds a coach reply, closes the conversation with Android Back and confirms that no delayed speech starts.
 

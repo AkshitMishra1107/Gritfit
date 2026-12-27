@@ -6,7 +6,7 @@ Gritfit is a recovery-first fitness commitment app. It helps someone set a routi
 
 The standalone Android 9+ app is the primary phone experience. The [Android guide](docs/ANDROID_PHONE.md) covers installation, camera check-ins, voice, commitments, SMS, backups, testing and private signing. The APK runs on the phone without a server. The optional website below is a separate earlier experience.
 
-The connected Android rebuild is version 0.8.0. Its [implementation and review record](docs/planning/iteration-008-build-review.md) documents the four sections, mixed routines, schedule editing, photo/recovery flows, protected rest and consent-bound SMS agreements. Natural Gnani voice integration and physical-phone acceptance remain open. Source checkpoints are local; publication is deferred to the owner.
+The connected Android rebuild is version 0.9.0. Its [connected-app review](docs/planning/iteration-008-build-review.md) documents the four sections, mixed routines, schedule editing, photo/recovery flows, protected rest and consent-bound SMS agreements. The [Gnani coach review](docs/planning/iteration-009-gnani-coach.md) covers contextual AI replies, tap-to-talk, natural Indian-English voices, interruption, encrypted personal-key setup and free-credit limits. Live chat and voice-generation requests succeeded; microphone transcription and physical-phone acceptance still need the owner's phone trial. Source checkpoints are local; publication is deferred to the owner.
 
 ## Optional server and web app
 
