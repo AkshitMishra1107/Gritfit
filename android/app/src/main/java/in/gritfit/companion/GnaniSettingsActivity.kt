@@ -22,8 +22,10 @@ class GnaniSettingsActivity:ComponentActivity() {
         if(state.optString("blocked_reason").isNotBlank())text("Gnani stopped after an authentication, payment or quota response. Check the account before explicitly reconnecting.")
         text("API key — leave blank to keep the saved key")
         val key=EditText(this).apply {
+            isSingleLine=true
             inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            isSingleLine=true;hint=if(state.optBoolean("key_present"))"Saved encrypted key" else "Paste your Gnani API key"
+            transformationMethod=android.text.method.PasswordTransformationMethod.getInstance()
+            hint=if(state.optBoolean("key_present"))"Saved encrypted key" else "Paste your Gnani API key"
             importantForAutofill=View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
             layout.addView(this)
         }

@@ -33,8 +33,8 @@ android {
         applicationId = "in.gritfit.companion"
         minSdk = 28
         targetSdk = 35
-        versionCode = 9
-        versionName = "0.9.0"
+        versionCode = 10
+        versionName = "0.9.1"
         ndk { abiFilters += if (providers.gradleProperty("gritfitEmulator").orNull == "true") listOf("x86_64") else listOf("arm64-v8a", "armeabi-v7a") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
