@@ -64,21 +64,27 @@ class Preview(BaseHTTPRequestHandler):
         values = json.loads(self.rfile.read(size))
         identifier, action = values.get('id'), values.get('action')
         try:
-            if action == 'api':
-                request = {k:values[k] for k in ('path','method','body') if k in values}
+            if action in ('api','coach_query'):
+                request = ({k:values[k] for k in ('path','method','body') if k in values} if action=='api' else
+                           {'path':'/v8/coach','method':'POST','body':{'text':values.get('text'),'session_id':values.get('session_id')}})
                 request['native'] = False
                 with self.lock:
                     response = json.loads(handle(Preview.workspace,json.dumps(request),datetime.now(timezone.utc).isoformat()))
                     if response.get('persist'):
                         Preview.workspace = json.dumps(response['workspace'])
                 result = {'status':response['status'], 'body':response['body']}
-            elif action in ('appearance','stop_speaking','speech_stop'):
+                if action=='coach_query' and response['status']==200:
+                    result['body']['coach_mode']='offline'
+                    result['body']['coach_notice']='This isolated browser preview uses the offline coach. Gnani access is configured privately on the phone.'
+            elif action in ('appearance','stop_speaking','speech_stop','speech_cancel','coach_cancel'):
                 result = {'ok':True}
+            elif action=='gnani_status':
+                result={'configured':False,'enabled':False,'live_verified':False,'free_only':True,'readiness':'phone_setup_required'}
             elif action == 'voice_catalog':
                 result = {'voices':[], 'speech_available':False, 'tts_ready':False, 'preview':True}
             elif action in ('permissions','status'):
                 result = {'preview':True, 'notifications':False, 'camera':False, 'microphone':False}
-            elif action in ('camera_assess','speech_start','speak','sms_setup','settle_up','reminder_test','reminder_settings'):
+            elif action in ('camera_assess','speech_start','speak','sms_setup','settle_up','reminder_test','reminder_settings','gnani_settings'):
                 raise ValueError('This feature needs the Android phone. The browser preview never uses a camera, microphone, SIM or payment app.')
             else:
                 raise ValueError('This phone feature is unavailable in the isolated browser preview.')

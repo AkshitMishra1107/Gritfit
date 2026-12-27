@@ -79,7 +79,7 @@ class FullAppActivity : ComponentActivity() {
     private data class CaptureRequest(val id:String,val reply:AppReply,val windowId:String,val activity:String,val phase:String)
     private var captureRequest:CaptureRequest?=null
     private var speechPermissionReply:Pair<String,AppReply>?=null
-    private val coachVoice by lazy { CoachVoice(this) { detail -> runOnUiThread {
+    private fun coachEvent(detail:JSONObject) { runOnUiThread {
         if(trustedPage()) {
             web?.evaluateJavascript("window.dispatchEvent(new CustomEvent('gritfit:speech',{detail:"+detail.toString()+"}));",null)
             if(detail.optString("source")=="tts" && detail.optString("status") in setOf("speaking","speech_done","error")) {
@@ -87,7 +87,12 @@ class FullAppActivity : ComponentActivity() {
                 web?.evaluateJavascript("window.dispatchEvent(new CustomEvent('gritfit:voice',{detail:"+voice.toString()+"}));",null)
             }
         }
-    } } }
+    } }
+    private val coachVoice by lazy { CoachVoice(this,::coachEvent) }
+    private val gnaniAssistant by lazy { GnaniAssistant(this,::coachEvent) }
+    private fun startCoachListening() {
+        if(onDevice && gnaniAssistant.speechAvailable())gnaniAssistant.startListening() else coachVoice.start()
+    }
     private val capturePhoto=registerForActivityResult(ActivityResultContracts.StartActivityForResult()){ result ->
         val pending=captureRequest;captureRequest=null
         if(pending!=null && trustedPage() && onDevice){
@@ -107,7 +112,7 @@ class FullAppActivity : ComponentActivity() {
     private val microphone = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         speechPermissionReply?.let { (id,reply) ->
             speechPermissionReply=null
-            if(granted && trustedPage())try{coachVoice.start();respond(reply,id,JSONObject().put("listening",true))}catch(e:Exception){respond(reply,id,null,e.message ?: "Speech could not start.")}
+            if(granted && trustedPage())try{startCoachListening();respond(reply,id,JSONObject().put("listening",true))}catch(e:Exception){respond(reply,id,null,e.message ?: "Speech could not start.")}
             else respond(reply,id,null,"Microphone access was not granted. You can still use text.")
         }
         mediaPermission?.let {
@@ -442,6 +447,7 @@ class FullAppActivity : ComponentActivity() {
             .put("background_sync",preferences.getBoolean("enabled",false)).put("notifications_allowed",ReminderNotifications.allowed(this))
             .put("reminders_enabled",preferences.getBoolean("reminders_enabled",false))
             .put("speech",coachVoice.status()).put("camera_available",packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY))
+            .put("gnani",if(onDevice)gnaniAssistant.status() else JSONObject().put("enabled",false))
             .put("sms",AccountabilitySms.capability(this))
     }
     private fun handleNative(raw: String, reply: AppReply) {
@@ -480,22 +486,43 @@ class FullAppActivity : ComponentActivity() {
                     }
                 }
                 "voice_catalog" -> { coachVoice.catalog { result,error -> respond(reply,id,result,error) } }
+                "gnani_status" -> {check(onDevice){"Open your phone workspace to configure the AI coach."};respond(reply,id,gnaniAssistant.status())}
+                "gnani_settings" -> {check(onDevice){"Open your phone workspace to configure the AI coach."};startActivity(Intent(this,GnaniSettingsActivity::class.java));respond(reply,id,JSONObject().put("opened",true))}
+                "coach_query" -> {
+                    check(onDevice){"The contextual AI coach is available in the phone workspace."}
+                    val words=request.getString("text").trim()
+                    require(words.length in 1..1000){"Keep your message between one and a thousand characters."}
+                    val sessionId=request.optString("session_id").takeIf { it.isNotBlank() }
+                    require(sessionId==null || sessionId.matches(Regex("[A-Za-z0-9_-]{1,160}"))){"Choose a current session."}
+                    val clientTurnId=request.optString("client_turn_id")
+                    require(clientTurnId.matches(Regex("[A-Za-z0-9_-]{0,100}"))){"Invalid conversation request."}
+                    lifecycleScope.launch {
+                        try {val result=withContext(Dispatchers.IO){gnaniAssistant.query(words,sessionId,clientTurnId)};respond(reply,id,result)}
+                        catch(e:Exception){if(e is CancellationException)throw e;respond(reply,id,null,e.message ?: "Your coach could not finish. Please try again.")}
+                    }
+                }
+                "coach_cancel" -> {gnaniAssistant.cancel(request.optString("client_turn_id").takeIf { it.isNotBlank() });respond(reply,id,JSONObject().put("cancelled",true))}
                 "reminder_test" -> { ScheduleAlarms.test(this);respond(reply,id,JSONObject().put("scheduled",true).put("delay_seconds",10)) }
                 "reminder_settings" -> { startActivity(Intent(this,DeviceSettingsActivity::class.java));respond(reply,id,JSONObject().put("opened",true)) }
                 "settle_up" -> settleUp(request.getString("agreement_id"),id,reply)
                 "speech_start" -> {
                     check(speechPermissionReply==null && mediaPermission==null){"Finish the current microphone request first."}
-                    if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED){coachVoice.start();respond(reply,id,JSONObject().put("listening",true))}
+                    if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED){startCoachListening();respond(reply,id,JSONObject().put("listening",true))}
                     else{speechPermissionReply=id to reply;microphone.launch(Manifest.permission.RECORD_AUDIO)}
                 }
-                "speech_stop" -> {coachVoice.stop();respond(reply,id,JSONObject().put("stopped",true))}
+                "speech_stop" -> {gnaniAssistant.stopListening(true);coachVoice.finishListening();respond(reply,id,JSONObject().put("stopped",true))}
+                "speech_cancel" -> {gnaniAssistant.stopListening(false);coachVoice.stop();respond(reply,id,JSONObject().put("stopped",true))}
                 "speak" -> {
                     val gender=request.optString("voice_gender","female").lowercase();val style=request.optString("voice_style","warm").lowercase()
                     require(gender in setOf("male","female") && style in setOf("warm","energetic")){"Choose a supported voice preference."}
                     getSharedPreferences("gritfit_voice",MODE_PRIVATE).edit().putString("gender",gender).putString("style",style).putString("voice_id",request.optString("voice_id")).apply()
-                    coachVoice.speak(request.getString("text"),gender,style,request.optString("voice_id").takeIf { it.isNotBlank() }){ result,error -> respond(reply,id,result,error) }
+                    if(onDevice && gnaniAssistant.configured() && gnaniAssistant.status().optBoolean("enabled")){
+                        coachVoice.stopSpeaking();gnaniAssistant.speak(request.getString("text"),gender,style){result,error -> respond(reply,id,result,error)}
+                    }else{
+                        gnaniAssistant.stopSpeaking();coachVoice.speak(request.getString("text"),gender,style,request.optString("voice_id").takeIf { it.isNotBlank() }){ result,error -> respond(reply,id,result,error) }
+                    }
                 }
-                "stop_speaking" -> {coachVoice.stopSpeaking();respond(reply,id,JSONObject().put("stopped",true))}
+                "stop_speaking" -> {gnaniAssistant.stopSpeaking();coachVoice.stopSpeaking();respond(reply,id,JSONObject().put("stopped",true))}
                 "sms_preview" -> {
                     val text=request.getString("text");require(text.length in 1..1000) { "Choose a prepared agreement message." }
                     val parts=android.telephony.SmsManager.getDefault().divideMessage(text).size
@@ -514,9 +541,13 @@ class FullAppActivity : ComponentActivity() {
                             if(result.getInt("status") in 200..299 && request.optString("path")=="/v8/settings") {
                                 result.optJSONObject("body")?.optJSONObject("state")?.optJSONObject("preferences")?.let { settings ->
                                     getSharedPreferences("gritfit_worker",MODE_PRIVATE).edit().putBoolean("voice_reminders",settings.optBoolean("spoken_reminders")).apply()
+                                    getSharedPreferences("gritfit_voice",MODE_PRIVATE).edit()
+                                        .putString("gender",settings.optString("voice_gender","female"))
+                                        .putString("style",settings.optString("voice_style","warm"))
+                                        .putString("voice_id",settings.optString("voice_id")).apply()
                                 }
                             }
-                            if(result.getInt("status") in 200..299 && request.optString("path") in setOf("/account","/account/reset","/import","/v8/account","/v8/import")){BackgroundWork.forget(this@FullAppActivity);coachVoice.stop();coachVoice.stopSpeaking()}
+                            if(result.getInt("status") in 200..299 && request.optString("path") in setOf("/account","/account/reset","/import","/v8/account","/v8/import")){BackgroundWork.forget(this@FullAppActivity);gnaniAssistant.forget();coachVoice.stop();coachVoice.stopSpeaking()}
                             if(result.getInt("status") in 200..299 && request.optString("method","GET")!="GET") {
                                 ScheduleAlarms.enqueueRebuild(this@FullAppActivity);BackgroundWork.refreshSms(this@FullAppActivity)
                             }
@@ -604,11 +635,11 @@ class FullAppActivity : ComponentActivity() {
         }
     }
 
-    override fun onPause() { coachVoice.stop();coachVoice.stopSpeaking();web?.onPause(); CookieManager.getInstance().flush(); super.onPause() }
+    override fun onPause() { gnaniAssistant.cancel();gnaniAssistant.stopListening(false);gnaniAssistant.stopSpeaking();coachVoice.stop();coachVoice.stopSpeaking();web?.onPause(); CookieManager.getInstance().flush(); super.onPause() }
     override fun onDestroy() {
         localPort?.close(); localPort = null
         mediaPermission?.deny(); filePicker?.onReceiveValue(null)
-        coachVoice.close();captureRequest=null;speechPermissionReply=null
+        gnaniAssistant.close();coachVoice.close();captureRequest=null;speechPermissionReply=null
         web?.apply { stopLoading(); destroy() }; web = null; super.onDestroy()
     }
 }

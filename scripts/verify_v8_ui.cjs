@@ -3,6 +3,36 @@ const {mkdir,writeFile}=require('node:fs/promises');
 const path=require('node:path');
 const assert=require('node:assert/strict');
 const {chromium}=require(process.env.GRITFIT_PLAYWRIGHT||'C:/Program Files/WindowsApps/OpenAI.CodexPrimaryRuntime.v26-1221-1159-0_26.1221.1159.0_x64__3k8sg7r9htsxt/dependencies/node/node_modules/playwright');
+async function verifyGnaniContract(page,call,sessionId,checks){
+ const fixture=await call('/v8/state');
+ await page.evaluate(body=>{
+  window.__realCoachNative=window.GritfitNative;window.__coachFixture=body;window.__coachTurns=[];window.__coachActions=[];
+  window.GritfitNative={request(action,values={}){
+   window.__coachActions.push({action,values});
+   if(action==='gnani_status')return Promise.resolve({configured:true,enabled:true,readiness:'ready',live_verified:false});
+   if(action==='coach_query')return new Promise(resolve=>{const turn={values,resolve,id:'provider-'+window.__coachTurns.length};window.__coachTurns.push(turn);window.dispatchEvent(new CustomEvent('gritfit:speech',{detail:{source:'coach',status:'thinking',request_id:turn.id,client_turn_id:values.client_turn_id}}));});
+   if(['coach_cancel','speech_cancel','stop_speaking','speak','gnani_settings'].includes(action))return Promise.resolve({ok:true});
+   return window.__realCoachNative.request(action,values);
+  }};
+ },fixture);
+ const open=async()=>{await page.locator('.g8-nav [data-id=today]').click();await page.evaluate(id=>location.hash='coach?session='+id,sessionId);await page.locator('#g8-chat').waitFor();};
+ const send=async text=>{const count=await page.evaluate(()=>window.__coachTurns.length);await page.locator('#g8-chat-input').fill(text);await page.locator('#g8-chat [type=submit]').click();await page.waitForFunction(n=>window.__coachTurns.length===n,count+1);};
+ const delta=async(index,text,wrongClient=false,wrongRequest=false)=>page.evaluate(({index,text,wrongClient,wrongRequest})=>{const t=window.__coachTurns[index];window.dispatchEvent(new CustomEvent('gritfit:speech',{detail:{source:'coach',status:'delta',request_id:wrongRequest?'stale-provider':t.id,client_turn_id:wrongClient?'stale-client':t.values.client_turn_id,text}}));},{index,text,wrongClient,wrongRequest});
+ const complete=async(index,text,mode='gnani')=>page.evaluate(({index,text,mode})=>{const t=window.__coachTurns[index],body=JSON.parse(JSON.stringify(window.__coachFixture));body.state.preferences.voice_style='energetic';body.state.conversation.messages.push({id:'test-user-'+index,role:'user',text:t.values.text},{id:'test-reply-'+index,role:'coach',text,provider:mode,voice_style:'warm'});body.state.conversation.proposal=null;body.coach_mode=mode;body.coach_notice=mode==='offline'?'GnaniAI is unavailable. This reply is from Offline coach.':'';t.resolve({status:200,body});},{index,text,mode});
+ await open();
+ await page.locator('#g8-coach-log').evaluate(n=>n.dataset.keep='same-conversation');
+ await send('Help me adjust this week');assert.equal(await page.locator('#g8-coach-mode').innerText(),'GnaniAI');
+ await delta(0,'Wrong client draft',true);assert.equal(await page.locator('#g8-coach-draft').innerText(),'');
+ await delta(0,'Wrong provider draft',false,true);assert.equal(await page.locator('#g8-coach-draft').innerText(),'');
+ await delta(0,'An unfinished Gnani draft');assert.equal(await page.locator('#g8-coach-draft').innerText(),'An unfinished Gnani draft');assert.ok(!(await page.locator('#g8-coach-log').innerText()).includes('An unfinished Gnani draft'));
+ await page.getByRole('button',{name:'Expand conversation',exact:true}).click();assert.equal(await page.locator('#g8-coach-log').getAttribute('data-keep'),'same-conversation');assert.equal(await page.locator('#g8-coach-draft').innerText(),'An unfinished Gnani draft');
+ await complete(0,'A locally generated fallback reply','offline');await page.waitForFunction(()=>document.querySelector('#g8-coach-log').textContent.includes('A locally generated fallback reply'));assert.equal(await page.locator('#g8-coach-mode').innerText(),'Offline coach');assert.ok((await page.locator('#g8-coach-notice').innerText()).includes('from Offline coach'));assert.equal(await page.locator('.g8-bubble-provider').last().innerText(),'Offline coach');checks.push('Gnani drafts require both IDs, preserve transcript DOM, and label local fallback honestly');
+ await page.waitForFunction(()=>window.__coachActions.some(a=>a.action==='speak'));assert.equal(await page.evaluate(()=>window.__coachActions.filter(a=>a.action==='speak').slice(-1)[0].values.voice_style),'warm');await page.getByRole('button',{name:'Replay reply',exact:true}).click();assert.equal(await page.evaluate(()=>window.__coachActions.filter(a=>a.action==='speak').slice(-1)[0].values.voice_style),'warm');checks.push('Situational warm delivery overrides energetic preference and is retained by Replay');
+ await send('A request I want to stop');const before=await page.evaluate(()=>window.__coachActions.filter(a=>a.action==='speak').length);await page.getByRole('button',{name:'Stop voice',exact:true}).click();await page.waitForFunction(()=>window.__coachActions.some(a=>a.action==='coach_cancel'&&a.values.client_turn_id===window.__coachTurns[1].values.client_turn_id));assert.ok(await page.evaluate(()=>window.__coachActions.some(a=>a.action==='speech_cancel')));await delta(1,'Forbidden cancelled draft');assert.equal(await page.locator('#g8-coach-draft').innerText(),'');await complete(1,'Forbidden cancelled reply');await page.evaluate(()=>Promise.resolve());assert.ok(!(await page.locator('#g8-coach-log').innerText()).includes('Forbidden cancelled reply'));assert.equal(await page.evaluate(()=>window.__coachActions.filter(a=>a.action==='speak').length),before);
+ await send('A fresh turn');assert.notEqual(await page.evaluate(()=>window.__coachTurns[2].values.client_turn_id),await page.evaluate(()=>window.__coachTurns[1].values.client_turn_id));await delta(1,'Stale old turn');assert.equal(await page.locator('#g8-coach-draft').innerText(),'');await delta(2,'Current draft');assert.equal(await page.locator('#g8-coach-draft').innerText(),'Current draft');await page.getByRole('button',{name:'Close',exact:true}).click();await complete(2,'Forbidden closed reply');await page.evaluate(()=>Promise.resolve());assert.equal(await page.locator('#g8-layer .g8-sheet').count(),0);checks.push('Stop and Close cancel correlated turns, discard microphone input, and reject late replies');
+ await page.locator('.g8-nav [data-id=you]').click();await page.getByRole('button',{name:'GnaniAI settings',exact:true}).click();assert.ok(await page.evaluate(()=>window.__coachActions.some(a=>a.action==='gnani_settings')));assert.equal(await page.locator('input[type=password]').count(),0);await page.getByRole('button',{name:'Choose an actual available voice',exact:true}).click();assert.equal(await page.locator('[data-act=gnani-voice]').count(),4);await page.getByRole('button',{name:'Close',exact:true}).click();checks.push('Gnani settings stay native and four cloud voice choices stay separate from phone voices');
+ await page.evaluate(()=>{window.GritfitNative=window.__realCoachNative;});await page.reload({waitUntil:'networkidle'});
+}
 (async()=>{
  const out=path.resolve('.tools/v8-ui');await mkdir(out,{recursive:true});
  const browser=await chromium.launch({executablePath:process.env.GRITFIT_CHROME||'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true,args:['--disable-background-networking','--no-proxy-server']});
@@ -10,7 +40,7 @@ const {chromium}=require(process.env.GRITFIT_PLAYWRIGHT||'C:/Program Files/Windo
  const context=await browser.newContext({viewport:{width:390,height:844},deviceScaleFactor:1,userAgent:'Mozilla/5.0 GritfitLocal BrowserQA'});
  const page=await context.newPage(),errors=[],checks=[];
  page.on('pageerror',e=>errors.push(e.message));
- await page.addInitScript(()=>{window.GritfitAndroid={postMessage(value){fetch('/bridge',{method:'POST',headers:{'Content-Type':'application/json'},body:value}).then(r=>r.json()).then(r=>window.GritfitAndroid.onmessage?.({data:JSON.stringify(r)}));}};});
+ await page.addInitScript(()=>{window.GritfitAndroid={postMessage(value){let request=JSON.parse(value);const reply=result=>window.GritfitAndroid.onmessage?.({data:JSON.stringify({id:request.id,ok:true,result})});if(request.action==='gnani_status'){reply({configured:false,enabled:false,readiness:'not_configured',live_verified:false});return;}if(['coach_cancel','speech_cancel','gnani_settings'].includes(request.action)){reply({preview:true});return;}const coach=request.action==='coach_query';if(coach)request={id:request.id,action:'api',path:'/v8/coach',method:'POST',body:{text:request.text,session_id:request.session_id}};fetch('/bridge',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(request)}).then(r=>r.json()).then(r=>{if(coach&&r.result?.body)r.result.body.coach_mode='offline';window.GritfitAndroid.onmessage?.({data:JSON.stringify(r)});});}};});
  await page.goto(process.env.GRITFIT_QA_URL||'http://127.0.0.1:18766/',{waitUntil:'networkidle',timeout:20000});
  const call=async(route,body,method)=>page.evaluate(async({route,body,method})=>{const r=await window.GritfitNative.request('api',{path:route,method:method||(body===undefined?'GET':'POST'),...(body===undefined?{}:{body})});if(r.status>=400)throw Error(JSON.stringify(r));return r.body;},{route,body,method});
  if(await page.locator('#g8-profile').count()){
@@ -151,6 +181,7 @@ const {chromium}=require(process.env.GRITFIT_PLAYWRIGHT||'C:/Program Files/Windo
  await page.evaluate(()=>window.GritfitV8.refresh());
  assert.equal(lateSpeaking,0);await page.unroute('**/bridge',delayReply);page.off('request',countSpeech);
  checks.push('Close remains responsive during a pending reply and prevents late speech');
+ await verifyGnaniContract(page,call,session.id,checks);
  await page.locator('.g8-nav [data-id=you]').click();await page.locator('#g8-settings [name=appearance]').selectOption('dark');await page.getByRole('button',{name:'Save preferences',exact:true}).click();
  await page.waitForFunction(()=>document.documentElement.dataset.theme==='dark');checks.push('Saved dark appearance');
  await page.locator('.g8-nav [data-id=today]').click();await page.evaluate(()=>window.scrollTo(0,0));await page.screenshot({path:path.join(out,'today-dark-390.png')});

@@ -72,7 +72,7 @@ class LocalUiInstrumentedTest {
             js("""window.qaOriginalNative=window.GritfitNative;window.qaSpeakCount=0;window.qaSettled=false;
                 window.GritfitNative={available:window.qaOriginalNative.available,request:function(action,values){
                     if(action==='speak'){window.qaSpeakCount++;}
-                    if(action==='api'&&values.path==='/v8/coach')return new Promise(function(resolve){
+                    if(action==='coach_query')return new Promise(function(resolve){
                         window.qaRelease=function(){window.qaOriginalNative.request(action,values).then(function(result){resolve(result);setTimeout(function(){window.qaSettled=true},50)})};
                     });
                     return window.qaOriginalNative.request(action,values);

@@ -25,6 +25,7 @@
         <activity android:name=".DeviceSettingsActivity" android:exported="false"/>
         <activity android:name=".CameraAssessmentActivity" android:exported="false" android:excludeFromRecents="true"/>
         <activity android:name=".SmsSetupActivity" android:exported="false"/>
+        <activity android:name=".GnaniSettingsActivity" android:exported="false"/>
         <receiver android:name=".ScheduleAlarmReceiver" android:exported="false"/>
         <receiver android:name=".ScheduleRestoreReceiver" android:exported="true">
             <intent-filter>

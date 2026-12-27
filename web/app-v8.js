@@ -7,7 +7,8 @@
   const names = {gym:"Gym",home:"Home workout",walk:"Walking",run:"Running",custom:"My activity"};
   const labels = {scheduled:"Planned",open:"Ready to start",in_progress:"Session started",completed:"Completed",awaiting_response:"Needs your response",unverified:"Photo needs review",missed:"Missed",skipped:"Skipped",rest:"Protected rest",cancelled:"Cancelled"};
   let data = null, tab = "today", month = new Date(), day = key(new Date()), busy = false, context = null, returnFocus = null;
-  let coachOpen = false, coachEpoch = 0, expanded = false, voiceState = "Ready", lastSpoken = "", submittedSpeech = "", voices = [], scheduleDraft = null, pendingRoutine = null, parsedDrafts = [];
+  let coachOpen = false, coachEpoch = 0, expanded = false, voiceState = "Ready", lastSpoken = "", lastSpokenStyle="", submittedSpeech = "", voices = [], scheduleDraft = null, pendingRoutine = null, parsedDrafts = [];
+  let pendingCoach=null,cancelBarrier=Promise.resolve(),coachMode="offline",coachModeKnown=false,coachNotice="",gnani={configured:false,enabled:false,readiness:"not_configured",live_verified:false};
   const positions = {}, $ = s => document.querySelector(s), all = s => Array.from(document.querySelectorAll(s));
   function key(d) { return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"); }
   function fromKey(k) { return new Date(k+"T12:00:00"); }
@@ -38,11 +39,38 @@
     return '<svg viewBox="0 0 24 24" aria-hidden="true">'+(paths[name]||paths.arrow)+'</svg>';
   }
   const native = (action,values) => window.GritfitNative.request(action,values||{});
+  function responseBody(r){if(r.status>=400){const e=Error(r.body&&r.body.detail||"That request could not be completed.");e.status=r.status;throw e;}return r.body||{};}
   async function api(path,body,method) {
     const r = await native("api",{path,method:method||(body===undefined?"GET":"POST"),...(body===undefined?{}:{body})});
-    if (r.status>=400) { const e = Error(r.body && r.body.detail || "That change could not be saved."); e.status=r.status; throw e; }
+    responseBody(r);
     if (r.body && r.body.state) { data=r.body; appearance(); }
     return r.body;
+  }
+  function gnaniEnabled(){return gnani.configured&&gnani.enabled&&!gnani.blocked_reason;}
+  function providerName(mode){return /^(gnani|gnaniai)$/i.test(String(mode||""))?"GnaniAI":"Offline coach";}
+  function providerInfo(){
+    if(gnani.readiness==="unavailable")return "GnaniAI readiness could not be checked. Offline coaching remains available.";
+    if(gnani.blocked_reason)return "GnaniAI is paused: "+gnani.blocked_reason+". Offline coaching remains available.";
+    if(!gnani.configured)return "GnaniAI is not configured. Offline coach uses local planning rules.";
+    if(!gnani.enabled)return "GnaniAI is switched off. Offline coach uses local planning rules.";
+    return gnani.live_verified?"GnaniAI is enabled. Free credits are finite; usage limits apply.":"GnaniAI is enabled. A live connection has not been verified yet. Free credits are finite.";
+  }
+  function updateProviderStatus(){
+    all("[data-gnani-mode]").forEach(n=>n.textContent=gnaniEnabled()?"GnaniAI":"Offline coach");
+    all("[data-gnani-info]").forEach(n=>n.textContent=providerInfo());
+    const mode=$("#g8-coach-mode"),info=$("#g8-coach-notice");if(mode)mode.textContent=providerName(pendingCoach?(gnaniEnabled()?"gnani":"offline"):coachMode);if(info)info.textContent=coachNotice||providerInfo();
+    all("#g8-proposal button").forEach(n=>n.disabled=!!pendingCoach);
+  }
+  async function refreshGnaniStatus(){
+    try{const r=await native("gnani_status");gnani={configured:r.configured===true,enabled:r.enabled===true,readiness:String(r.readiness||"unknown").slice(0,100),live_verified:r.live_verified===true,blocked_reason:typeof r.blocked_reason==="string"?r.blocked_reason.slice(0,300):""};if(!coachModeKnown)coachMode=gnaniEnabled()?"gnani":"offline";}
+    catch(e){gnani={configured:false,enabled:false,readiness:"unavailable",live_verified:false};}
+    updateProviderStatus();
+  }
+  function clearCoachDraft(){const draft=$("#g8-coach-draft");if(draft){draft.textContent="";draft.hidden=true;}}
+  function cancelCoach(){
+    const turn=pendingCoach;coachEpoch++;pendingCoach=null;clearCoachDraft();updateProviderStatus();
+    cancelBarrier=cancelBarrier.catch(()=>{}).then(()=>native("coach_cancel",{...(turn?{client_turn_id:turn.token,...(turn.requestId?{request_id:turn.requestId}:{})}:{})})).catch(()=>{});
+    return cancelBarrier;
   }
   function notice(text,error) { const n=$("#g8-notice"); if(n){ n.textContent=text; n.classList.toggle("error",!!error); n.hidden=false; clearTimeout(notice.timer); notice.timer=setTimeout(()=>n.hidden=true,7000); } }
   function appearance() {
@@ -64,6 +92,7 @@
     $(".g8-nav").innerHTML = data ? [["today","Today"],["plan","My plan"],["progress","Progress"],["you","You"]].map(([id,n])=>'<button '+attr("nav",id)+' aria-current="'+(id===tab?"page":"false")+'" class="'+(id===tab?"selected":"")+'">'+icon(id)+'<span>'+n+'</span></button>').join("") : "";
     $(".g8-header").hidden=!data;
     appearance();
+    updateProviderStatus();
   }
   function welcome() {
     return '<section class="g8-welcome"><div class="g8-brand">gritfit<span>.</span></div>'+mascot("hero")+'<h1>Make room<br>for your comeback.</h1><p>A realistic routine. A little encouragement. A fresh start whenever you need one.</p><form id="g8-profile"><label>What should we call you?<input name="name" autocomplete="given-name" required maxlength="80" placeholder="Your name"></label><p class="g8-error" role="alert"></p><button class="g8-button primary" type="submit">Get started</button></form><p class="g8-help">Your plan lives on this phone. No signup needed.</p></section>';
@@ -109,15 +138,17 @@
     const done=sessions().filter(s=>s.state==="completed"),personal=done.filter(s=>s.mode==="personal"),pledged=done.filter(s=>s.mode==="pledged");
     return '<div class="g8-page-heading"><h1>Progress</h1><p>Every day has its own story.</p></div><div class="g8-segments"><button data-act="filter" data-id="all" aria-pressed="'+(monthGrid.filter!=="pledged")+'">All activity</button><button data-act="filter" data-id="pledged" aria-pressed="'+(monthGrid.filter==="pledged")+'">Pledged</button></div>'+monthGrid()+'<p class="g8-help">A personal walk and a missed gym session remain separate. Tap a day for its full story.</p><div class="g8-totals"><div><strong>'+pledged.length+'</strong><span>Pledged completed</span></div><div><strong>'+personal.length+'</strong><span>Personal logged</span></div></div>'+button("Review this week","weekly",null,"outline")+'<div class="g8-section-head"><h2>Recent sessions</h2></div>'+sessions().filter(s=>sd(s)<=key(new Date())&&s.state!=="cancelled").slice().sort((a,b)=>String(b.opens_at).localeCompare(a.opens_at)).slice(0,20).map(s=>'<button class="g8-list-row" data-act="session" data-id="'+E(s.id)+'"><span><strong>'+E(s.name||(routine(s.routine_id)||{}).name)+'</strong><small>'+E(sd(s))+' · '+E(labels[s.state]||s.state)+'</small></span>'+icon("arrow")+'</button>').join("")+link("View friend messages","messages"); }
   function you() {
-    return '<div class="g8-page-heading"><h1>You</h1><p>Your coach. Your preferences.</p></div><form id="g8-settings"><label>Your name<input name="name" required value="'+E(S().name||"")+'" maxlength="80"></label><fieldset><legend>Your coach</legend><div class="g8-characters">'+["bumi","pip","nori"].map(c=>'<label><input type="radio" name="coach_character" value="'+c+'" '+((P().coach_character||"bumi")===c?"checked":"")+'><span class="g8-mascot small" data-character="'+c+'" role="img" aria-label="'+c+'"></span><strong>'+c[0].toUpperCase()+c.slice(1)+'</strong></label>').join("")+'</div></fieldset><label>Voice delivery<select name="voice_style"><option value="warm" '+(P().voice_style!=="energetic"?"selected":"")+'>Warm and reassuring</option><option value="energetic" '+(P().voice_style==="energetic"?"selected":"")+'>Energetic and encouraging</option></select></label><label>Voice preference<select name="voice_gender"><option value="female">Female</option><option value="male" '+(P().voice_gender==="male"?"selected":"")+'>Male</option></select></label>'+button("Choose an actual available voice","voices",null,"outline")+button("Preview speaking","voice-preview",null,"outline")+'<p class="g8-help">Available voices depend on this phone. Preview the actual voice before choosing it.</p><label>Appearance<select name="appearance">'+[["system","Follow phone"],["light","Light"],["dark","Dark"]].map(([v,l])=>'<option value="'+v+'" '+((P().appearance||"system")===v?"selected":"")+'>'+l+'</option>').join("")+'</select></label>'+check("reduced_motion","Reduce animation",P().reduced_motion)+check("large_text","Larger text",P().large_text)+check("mute_coach","Mute spoken coach replies",P().mute_coach)+check("spoken_reminders","Speak reminders when appropriate",P().spoken_reminders)+check("usage_consent","Optional session app-usage totals",P().usage_consent)+'<div class="g8-fields"><label>Quiet hours start<input name="quiet_start" type="time" value="'+E(P().quiet_start||"21:00")+'"></label><label>Quiet hours end<input name="quiet_end" type="time" value="'+E(P().quiet_end||"08:00")+'"></label></div><label>Conversation retention<select name="retention_days">'+[7,30,90].map(n=>'<option value="'+n+'" '+(Number(P().retention_days||30)===n?"selected":"")+'>'+n+' days</option>').join("")+'</select></label><p class="g8-error" role="alert"></p><button class="g8-button primary">Save preferences</button></form><div class="g8-settings-links">'+button("Permissions and reminders","permissions",null,"row")+button("Send a test reminder","reminder-test",null,"row")+button("Set up SIM messaging","sms-setup",null,"row")+button("Save a private backup","export",null,"row")+button("Restore a backup","import",null,"row")+button("Privacy and data","privacy",null,"row")+button("Reset this phone’s data","reset",null,"row danger")+'</div>';
+    return '<div class="g8-page-heading"><h1>You</h1><p>Your coach. Your preferences.</p></div>'+providerSettings()+'<form id="g8-settings"><label>Your name<input name="name" required value="'+E(S().name||"")+'" maxlength="80"></label><fieldset><legend>Your coach</legend><div class="g8-characters">'+["bumi","pip","nori"].map(c=>'<label><input type="radio" name="coach_character" value="'+c+'" '+((P().coach_character||"bumi")===c?"checked":"")+'><span class="g8-mascot small" data-character="'+c+'" role="img" aria-label="'+c+'"></span><strong>'+c[0].toUpperCase()+c.slice(1)+'</strong></label>').join("")+'</div></fieldset><label>Voice delivery<select name="voice_style"><option value="warm" '+(P().voice_style!=="energetic"?"selected":"")+'>Warm and reassuring</option><option value="energetic" '+(P().voice_style==="energetic"?"selected":"")+'>Energetic and encouraging</option></select></label><label>Voice preference<select name="voice_gender"><option value="female">Female</option><option value="male" '+(P().voice_gender==="male"?"selected":"")+'>Male</option></select></label>'+button("Choose an actual available voice","voices",null,"outline")+button("Preview speaking","voice-preview",null,"outline")+'<p class="g8-help">Available voices depend on this phone. Preview the actual voice before choosing it.</p><label>Appearance<select name="appearance">'+[["system","Follow phone"],["light","Light"],["dark","Dark"]].map(([v,l])=>'<option value="'+v+'" '+((P().appearance||"system")===v?"selected":"")+'>'+l+'</option>').join("")+'</select></label>'+check("reduced_motion","Reduce animation",P().reduced_motion)+check("large_text","Larger text",P().large_text)+check("mute_coach","Mute spoken coach replies",P().mute_coach)+check("spoken_reminders","Speak reminders when appropriate",P().spoken_reminders)+check("usage_consent","Optional session app-usage totals",P().usage_consent)+'<div class="g8-fields"><label>Quiet hours start<input name="quiet_start" type="time" value="'+E(P().quiet_start||"21:00")+'"></label><label>Quiet hours end<input name="quiet_end" type="time" value="'+E(P().quiet_end||"08:00")+'"></label></div><label>Conversation retention<select name="retention_days">'+[7,30,90].map(n=>'<option value="'+n+'" '+(Number(P().retention_days||30)===n?"selected":"")+'>'+n+' days</option>').join("")+'</select></label><p class="g8-error" role="alert"></p><button class="g8-button primary">Save preferences</button></form><div class="g8-settings-links">'+button("Permissions and reminders","permissions",null,"row")+button("Send a test reminder","reminder-test",null,"row")+button("Set up SIM messaging","sms-setup",null,"row")+button("Save a private backup","export",null,"row")+button("Restore a backup","import",null,"row")+button("Privacy and data","privacy",null,"row")+button("Reset this phone’s data","reset",null,"row danger")+'</div>';
   }
   function check(name,label,on) { return '<label class="g8-check"><input type="checkbox" name="'+name+'" '+(on?"checked":"")+'><span>'+label+'</span></label>'; }
+  function providerSettings(){return '<section class="g8-provider-setting" aria-label="Coach connection"><div class="g8-row"><strong data-gnani-mode>'+E(gnaniEnabled()?"GnaniAI":"Offline coach")+'</strong>'+button("GnaniAI settings","gnani-settings",null,"text")+'</div><p class="g8-help" data-gnani-info>'+E(providerInfo())+'</p><p class="g8-help">Manage consent, your private credentials and free-credit limits in Android settings.</p></section>';}
+  function coachStatusMarkup(){return '<div class="g8-coach-provider"><strong id="g8-coach-mode">'+providerName(coachMode)+'</strong><p id="g8-coach-notice" class="g8-help" role="status">'+E(coachNotice||providerInfo())+'</p></div>';}
   function open(title,html,cls) {
     returnFocus=document.activeElement; coachOpen=false;
     $("#g8-layer").innerHTML='<div class="g8-overlay"><section class="g8-sheet '+(cls||"")+'" role="dialog" aria-modal="true" aria-label="'+E(title)+'"><div class="g8-sheet-top"><h2>'+E(title)+'</h2><button class="g8-close" data-act="close" aria-label="Close">'+icon("close")+'</button></div><div class="g8-sheet-content">'+html+'</div><p id="g8-sheet-error" class="g8-error" role="alert"></p></section></div>';
     document.body.classList.add("g8-modal"); $("#g8-layer .g8-close").focus();
   }
-  function close() { coachEpoch++;if(coachOpen){native("speech_stop").catch(()=>{});native("stop_speaking").catch(()=>{});}resetVoicePose();voiceState="Ready";coachOpen=false;$("#g8-layer").innerHTML="";document.body.classList.remove("g8-modal");if(returnFocus&&document.contains(returnFocus))returnFocus.focus(); }
+  function close() {if(coachOpen){cancelCoach();native("speech_cancel").catch(()=>{});native("stop_speaking").catch(()=>{});}resetVoicePose();voiceState="Ready";coachOpen=false;$("#g8-layer").innerHTML="";document.body.classList.remove("g8-modal");if(returnFocus&&document.contains(returnFocus))returnFocus.focus(); }
   function detail(s) {
     context=s.id;const r=routine(s.routine_id)||{};
     open(s.name||r.name||"Session",'<p>'+E(dateText(sd(s)))+'</p>'+sessionCard(s)+(s.state==="awaiting_response"?'<p class="g8-help">Please respond by '+E(dateText(localDay(s.response_deadline,r.timezone)))+' at '+tm(s.response_deadline,r.timezone)+'.</p>':s.state==="unverified"&&s.review_until?'<p class="g8-help">Review stays open until '+E(dateText(localDay(s.review_until,r.timezone)))+' at '+tm(s.review_until,r.timezone)+'.</p>':"")+((s.history||[]).length?'<h3>Changes</h3>'+s.history.map(h=>'<p class="g8-help">'+E(h.description||h.action||h.type||JSON.stringify(h))+'</p>').join(""):"")+(s.completion_source?'<p class="g8-help">Recorded as '+E(s.completion_source)+'.</p>':"")+(s.mode==="personal"&&s.state==="completed"?button("Undo accidental completion","undo",s.id,"outline"):""));
@@ -170,22 +201,23 @@
     open("A week to learn from",'<p>'+E(w.summary||"See what worked, then make next week realistic.")+'</p><div class="g8-list-row"><span>Completed sessions</span><strong>'+E(completed)+'</strong></div>'+routines().filter(r=>!r.archived).map(r=>'<div class="g8-list-row"><span><strong>'+E(r.name)+'</strong><small>'+E(r.flexible?"Flexible personal activity":r.mode==="pledged"?"Pledged routine":"Personal routine")+'</small></span>'+link("Adjust next week","schedule",r.id)+'</div>').join("")+(w.return_days!=null?'<p>You returned after '+E(w.return_days)+' days.</p>':"")+'<p class="g8-help">Personal activity and pledged outcomes stay separate. Protected rest is not a failure.</p>'+button("Keep my current plan","keep-week",null,"primary"));
   }
   function coach(id,full) {
+    if(pendingCoach&&id&&pendingCoach.sessionId!==id){cancelCoach();native("speech_cancel").catch(()=>{});native("stop_speaking").catch(()=>{});voiceState="Ready";}
     if(id)context=id;expanded=!!full;const greeting=!coachOpen;
-    if(!coachOpen){open("Your coach",'<div id="g8-coach-stage"></div><div id="g8-coach-log" role="log" aria-live="polite"></div><div id="g8-proposal"></div><p id="g8-transcript" class="g8-help"></p><div class="g8-talk-controls">'+button("Tap to talk","talk",null,"primary")+button("Stop voice","stop-voice",null,"outline")+button("Replay reply","replay",null,"text")+'</div><p id="g8-voice-state" class="g8-help" aria-live="polite">Ready</p><form id="g8-chat"><label class="g8-sr" for="g8-chat-input">Message your coach</label><div class="g8-compose"><input id="g8-chat-input" name="text" required maxlength="1000" placeholder="Or type your message…"><button class="g8-button primary" type="submit">Send</button></div></form><div class="g8-coach-chips">'+["What is next?","Move this session","Change my usual schedule","I feel unwell","I feel low","Explain my agreement"].map(t=>'<button data-act="coach-chip" data-id="'+E(t)+'">'+E(t)+'</button>').join("")+'</div>','g8-coach');coachOpen=true;}
+    if(!coachOpen){open("Your coach",'<div id="g8-coach-stage"></div>'+coachStatusMarkup()+'<div id="g8-coach-log" role="log" aria-live="polite"></div><p id="g8-coach-draft" class="g8-coach-draft" aria-label="Draft reply" aria-live="polite" hidden></p><div id="g8-proposal"></div><p id="g8-transcript" class="g8-help"></p><div class="g8-talk-controls">'+button("Tap to talk","talk",null,"primary")+button("Stop voice","stop-voice",null,"outline")+button("Replay reply","replay",null,"text")+'</div><p id="g8-voice-state" class="g8-help" aria-live="polite">Ready</p><form id="g8-chat"><label class="g8-sr" for="g8-chat-input">Message your coach</label><div class="g8-compose"><input id="g8-chat-input" name="text" required maxlength="1000" placeholder="Or type your message…"><button class="g8-button primary" type="submit">Send</button></div></form><div class="g8-coach-chips">'+["What is next?","Move this session","Change my usual schedule","I feel unwell","I feel low","Explain my agreement"].map(t=>'<button data-act="coach-chip" data-id="'+E(t)+'">'+E(t)+'</button>').join("")+'</div>','g8-coach');coachOpen=true;}
     $("#g8-layer .g8-sheet").classList.toggle("expanded",expanded);
     $("#g8-coach-stage").innerHTML='<div class="g8-row">'+mascot("medium")+'<div><h3>'+E((P().coach_character||"bumi").replace(/^./,c=>c.toUpperCase()))+'</h3><p class="g8-help">'+(session(context)?E((routine(session(context).routine_id)||{}).name)+" · "+E(labels[session(context).state]):"Here to help you make the next step fit.")+'</p>'+button(expanded?"Quick panel":"Expand conversation","coach-expand",null,"text")+'</div></div>';
     if(greeting&&!reducedMotion()&&!document.hidden)$("#g8-coach-stage .g8-mascot").classList.add("g8-greeting");
-    updateConversation();
+    updateConversation();updateProviderStatus();if(greeting)refreshGnaniStatus();
   }
   function updateConversation() {
     if(!coachOpen)return;
     const log=$("#g8-coach-log"),items=(S().conversation||{}).messages||[];
     const stick=log.scrollHeight-log.scrollTop-log.clientHeight<55;
     const existing=new Set(Array.from(log.children).map(n=>n.dataset.mid));
-    items.forEach((m,i)=>{const mid=m.id||String(i);if(existing.has(mid))return;const node=document.createElement("div");node.className="g8-bubble "+(m.role==="user"?"mine":"");node.dataset.mid=mid;node.textContent=m.text||m.body||"";log.appendChild(node);});
+    items.forEach((m,i)=>{const mid=m.id||String(i);if(existing.has(mid))return;const node=document.createElement("div");node.className="g8-bubble "+(m.role==="user"?"mine":"");node.dataset.mid=mid;node.textContent=m.text||m.body||"";if(m.role!=="user"){const provider=document.createElement("span");provider.className="g8-bubble-provider";provider.textContent=providerName(m.provider);node.appendChild(provider);}log.appendChild(node);});
     if(stick)log.scrollTop=log.scrollHeight;
     const p=(S().conversation||{}).proposal;
-    $("#g8-proposal").innerHTML=p?'<div class="g8-proposal"><strong>Review this change</strong><p>'+E(p.description)+'</p>'+button("Confirm this change","coach-confirm",p.id,"primary")+'</div>':"";
+    $("#g8-proposal").innerHTML=p?'<div class="g8-proposal"><strong>Review this change</strong><p>'+E(p.description)+'</p>'+button(p.type==="schedule_editor"?"Open schedule editor":"Confirm this change","coach-confirm",p.id,"primary")+'</div>':"";
     voiceFeedback();
   }
   function voiceFeedback(){if(!coachOpen)return;$("#g8-voice-state").textContent=voiceState;const mic=$('[data-act="talk"]');if(mic){mic.textContent=voiceState==="Listening"?"Stop listening":"Tap to talk";mic.setAttribute("aria-pressed",String(voiceState==="Listening"));}all(".g8-mascot").forEach(n=>n.dataset.voice=voiceState);}
@@ -197,8 +229,22 @@
     all("#g8-coach-stage .g8-mascot").forEach(n=>{n.dataset.audioLevel=String(frame);n.style.backgroundPosition=poses[frame];n.style.transform="translateY("+(-level*1.2).toFixed(2)+"px) scale("+(1+level*.012).toFixed(3)+")";});
   }
   app.addEventListener("animationend",e=>{if(e.animationName==="g8-hello")e.target.classList.remove("g8-greeting");if(e.animationName==="g8-page-in")e.target.classList.remove("g8-page-enter");});
-  async function speak(text) {if(!text||P().mute_coach)return;lastSpoken=text;voiceState="Preparing voice";voiceFeedback();try{const r=await native("speak",{text,voice_gender:P().voice_gender||"female",voice_style:P().voice_style||"warm",voice_id:P().voice_id||""});if(r.gender_guaranteed===false)notice("Playing the available phone voice. Preview other installed choices in You.");}catch(e){voiceState="Ready";voiceFeedback();notice(e.message,true);}}
-  async function chat(text) {const epoch=coachEpoch;await api("/v8/coach",{text,session_id:context||undefined});updateConversation();const m=((S().conversation||{}).messages||[]).filter(x=>x.role!=="user").slice(-1)[0];if(m&&coachOpen&&!document.hidden&&epoch===coachEpoch)await speak(m.spoken_text||m.text||m.body);}
+  async function speak(text,epoch,styleOverride) {if(!text||P().mute_coach||epoch!==undefined&&(epoch!==coachEpoch||!coachOpen||document.hidden))return;lastSpoken=text;lastSpokenStyle=["warm","energetic"].includes(styleOverride)?styleOverride:P().voice_style||"warm";voiceState="Preparing voice";voiceFeedback();try{const r=await native("speak",{text,voice_gender:P().voice_gender||"female",voice_style:lastSpokenStyle,voice_id:P().voice_id||""});if(epoch!==undefined&&epoch!==coachEpoch)return;if(r.gender_guaranteed===false)notice("Playing the available phone voice. Preview other installed choices in You.");}catch(e){if(epoch!==undefined&&(epoch!==coachEpoch||!coachOpen||document.hidden))return;voiceState="Ready";voiceFeedback();notice(e.message,true);}}
+  async function chat(text) {
+    if(!coachOpen||document.hidden)return;
+    if(pendingCoach)cancelCoach();
+    const epoch=++coachEpoch,turn={epoch,token:"coach-"+epoch+"-"+Date.now(),requestId:null,sessionId:context};pendingCoach=turn;clearCoachDraft();coachNotice="";voiceState="Responding";resetVoicePose();voiceFeedback();updateProviderStatus();
+    const question=document.createElement("div");question.className="g8-bubble mine";question.dataset.pendingTurn=turn.token;question.textContent=text;$("#g8-coach-log").appendChild(question);$("#g8-coach-log").scrollTop=$("#g8-coach-log").scrollHeight;
+    try{
+      await cancelBarrier;await native("stop_speaking");
+      if(pendingCoach!==turn||epoch!==coachEpoch||!coachOpen||document.hidden)return;
+      const r=await native("coach_query",{text,session_id:context||undefined,client_turn_id:turn.token});
+      if(pendingCoach!==turn||epoch!==coachEpoch||!coachOpen||document.hidden)return;
+      const body=responseBody(r);if(!body.state)throw Error("The coach reply did not include your saved conversation.");
+      data=body;appearance();coachMode=providerName(body.coach_mode)==="GnaniAI"?"gnani":"offline";coachModeKnown=true;coachNotice=typeof body.coach_notice==="string"?body.coach_notice.slice(0,600):coachMode==="offline"&&gnaniEnabled()?"This reply came from Offline coach. GnaniAI did not provide this answer.":"";pendingCoach=null;clearCoachDraft();all("#g8-coach-log [data-pending-turn]").forEach(n=>n.remove());voiceState="Ready";updateConversation();updateProviderStatus();
+      const m=((S().conversation||{}).messages||[]).filter(x=>x.role!=="user").slice(-1)[0];if(m)await speak(m.spoken_text||m.text||m.body,epoch,m.voice_style);
+    }catch(e){if(epoch!==coachEpoch||pendingCoach!==turn||!coachOpen||document.hidden)return;pendingCoach=null;clearCoachDraft();coachMode="offline";coachModeKnown=true;coachNotice=e.message||"GnaniAI could not reply. Offline planning is available; check GnaniAI settings before trying again.";voiceState="Ready";voiceFeedback();updateProviderStatus();notice(coachNotice,true);}
+  }
   async function mutate(path,body) {await api(path,body);render();}
   function describePlan() {open("Describe your week",'<form id="g8-describe"><label>What would you like to make time for?<textarea name="text" required maxlength="1500" placeholder="Gym Monday, Wednesday and Friday, 5 to 6 pm. Walking whenever I can, personal."></textarea></label><p class="g8-help">We will show editable drafts and ask about missing details. Nothing becomes a pledge without your review.</p><p class="g8-error" role="alert"></p><button class="g8-button primary">Review what I wrote</button></form>');}
   function parsedPlan(result) {parsedDrafts=result.drafts||[];open("What I understood",'<p>'+E(result.understanding||"Review each activity before saving it.")+'</p>'+((result.questions||[]).length?'<ul class="g8-help">'+result.questions.map(q=>'<li>'+E(q)+'</li>').join("")+'</ul>':"")+parsedDrafts.map((r,i)=>'<div class="g8-list-row"><span><strong>'+E(r.name)+'</strong><small>'+E(r.flexible?"Flexible · personal":(r.slots||[]).map(s=>days[s.day]+" "+s.start+"–"+s.end).join(", ")||"Days or time need your input")+'</small></span>'+button("Review","parsed-routine",String(i),"outline")+'</div>').join("")+button("Write another description","describe-plan",null,"text"));}
@@ -213,7 +259,8 @@
   app.addEventListener("click",async e=>{
     const b=e.target.closest("[data-act]");if(!b)return;const a=b.dataset.act,id=b.dataset.id;
     if(a==="close"){close();return;}
-    if(a==="stop-voice"){coachEpoch++;voiceState="Ready";resetVoicePose();voiceFeedback();native("speech_stop").catch(()=>{});native("stop_speaking").catch(()=>{});return;}
+    if(a==="stop-voice"){cancelCoach();voiceState="Ready";resetVoicePose();voiceFeedback();native("speech_cancel").catch(()=>{});native("stop_speaking").catch(()=>{});return;}
+    if(a==="coach-chip"){chat(id);return;}
     if(busy)return;
     if(a==="nav"){nav(id);return;}if(a==="date"){day=id;render();return;}
     busy=true;b.disabled=true;
@@ -250,12 +297,14 @@
       else if(a==="keep-week"){await mutate("/v8/review",{action:"keep"});close();notice("Your plan is kept for next week.");}
       else if(a==="coach"){coach(id);}
       else if(a==="coach-expand"){expanded=!expanded;$("#g8-layer .g8-sheet").classList.toggle("expanded",expanded);b.textContent=expanded?"Quick panel":"Expand conversation";}
-      else if(a==="coach-chip")await chat(id);
-      else if(a==="coach-confirm"){await api("/v8/coach/confirm",{proposal_id:id});render();updateConversation();notice("Confirmed change saved.");}
-      else if(a==="talk"){const epoch=coachEpoch;if(voiceState==="Listening"){await native("speech_stop");if(epoch===coachEpoch)voiceState="Transcribing";}else{await native("stop_speaking");await native("speech_start");if(epoch!==coachEpoch||!coachOpen||document.hidden){native("speech_stop").catch(()=>{});return;}voiceState="Listening";submittedSpeech="";}voiceFeedback();}
-      else if(a==="replay")await speak(lastSpoken);
-      else if(a==="voices"){const r=await native("voice_catalog");voices=r.voices||r.available||[];open("Choose an available voice",voices.length?voices.map(v=>button(E(v.label||v.name||v.id),"voice-select",v.id||v.name,"outline")).join(""):'<p>No available English voice was reported. Open phone speech settings to install one. Typed coaching remains available.</p>');}
-      else if(a==="voice-select"){await mutate("/v8/settings",{voice_id:id});await speak("Hi. Your next step can fit the day you are having. Would half past five this evening work?");}
+      else if(a==="coach-confirm"){const r=await api("/v8/coach/confirm",{proposal_id:id});if(r.editor&&routine(r.editor.routine_id)){cancelCoach();native("speech_cancel").catch(()=>{});native("stop_speaking").catch(()=>{});scheduleForm(r.editor.routine_id);const f=$("#g8-schedule");f.elements.scope.value="weekly";scheduleVisibility(f);}else{render();updateConversation();notice("Confirmed change saved.");}}
+      else if(a==="talk"){if(pendingCoach)await cancelCoach();const epoch=coachEpoch;if(voiceState==="Listening"){await native("speech_stop");if(epoch===coachEpoch)voiceState="Transcribing";}else{await native("stop_speaking");await native("speech_start");if(epoch!==coachEpoch||!coachOpen||document.hidden){native("speech_cancel").catch(()=>{});return;}voiceState="Listening";submittedSpeech="";}voiceFeedback();}
+      else if(a==="replay")await speak(lastSpoken,undefined,lastSpokenStyle);
+      else if(a==="gnani-settings"){await native("gnani_settings");await refreshGnaniStatus();}
+      else if(a==="voices"&&gnaniEnabled()){open("Preview GnaniAI voices",'<p>Each preview uses your available free credits. Choose voice delivery independently of your character.</p>'+[["female","warm"],["male","warm"],["female","energetic"],["male","energetic"]].map(([gender,style])=>button((gender==="female"?"Female":"Male")+" · "+(style==="warm"?"Warm":"Energetic"),"gnani-voice",gender+"|"+style,"outline")).join("")+button("Installed phone voices","device-voices",null,"text"));}
+      else if(a==="voices"||a==="device-voices"){const r=await native("voice_catalog");voices=r.voices||r.available||[];open("Installed phone voices",(gnaniEnabled()?'<p class="g8-help">These are fallback voices for when GnaniAI is off. Manage the active speech mode in GnaniAI settings.</p>':"")+(voices.length?voices.map(v=>button(E(v.label||v.name||v.id),"voice-select",v.id||v.name,"outline")).join(""):'<p>No available English voice was reported. Open phone speech settings to install one. Typed coaching remains available.</p>'));}
+      else if(a==="gnani-voice"){const [gender,style]=id.split("|");await mutate("/v8/settings",{voice_gender:gender,voice_style:style});await speak("Hi. Your next step can fit the day you are having. Would half past five this evening work?");}
+      else if(a==="voice-select"){await mutate("/v8/settings",{voice_id:id});if(gnaniEnabled())notice("Saved as your phone voice for when GnaniAI is off.");else await speak("Hi. Your next step can fit the day you are having. Would half past five this evening work?");}
       else if(a==="voice-preview"){const f=$("#g8-settings");await native("speak",{text:"Hi. Let’s make this week fit your life. Your session is at half past five this evening. Five hundred rupees applies only under your accepted agreement.",voice_gender:f?f.elements.voice_gender.value:P().voice_gender||"female",voice_style:f?f.elements.voice_style.value:P().voice_style||"warm",voice_id:P().voice_id||""});}
       else if(a==="permissions")await native("permissions");
       else if(a==="reminder-test")await native("reminder_test");
@@ -269,7 +318,7 @@
     finally{busy=false;if(document.contains(b))b.disabled=false;}
   });
   app.addEventListener("submit",async e=>{
-    e.preventDefault();const f=e.target,formId=f.getAttribute("id");if(!formId||busy)return;busy=true;const submit=f.querySelector('[type="submit"],button:not([type])');if(submit)submit.disabled=true;
+    e.preventDefault();const f=e.target,formId=f.getAttribute("id");if(formId==="g8-chat"){const input=f.elements.text,text=input.value.trim();if(text){input.value="";chat(text);}return;}if(!formId||busy)return;busy=true;const submit=f.querySelector('[type="submit"],button:not([type])');if(submit)submit.disabled=true;
     const fd=new FormData(f),get=k=>String(fd.get(k)||"");try{
       if(formId==="g8-describe"){parsedPlan(await api("/v8/parse-plan",{text:get("text")}));}
       else if(formId==="g8-profile"){await api("/auth/local",{name:get("name")});await api("/v8/state");shell();render();}
@@ -299,11 +348,21 @@
   });
   window.addEventListener("gritfit:speech",async e=>{
     const d=e.detail||{};
+    if(d.source==="coach"){
+      const turn=pendingCoach;if(!coachOpen||document.hidden||!turn||turn.epoch!==coachEpoch||d.client_turn_id!==turn.token||typeof d.request_id!=="string")return;
+      if(turn.requestId&&turn.requestId!==d.request_id)return;
+      if(!turn.requestId){if(d.status!=="thinking")return;turn.requestId=d.request_id;}
+      if(d.status==="thinking"){voiceState="Responding";voiceFeedback();}
+      else if(d.status==="delta"){const draft=$("#g8-coach-draft");draft.textContent=String(d.text||"").slice(0,5000);draft.hidden=!draft.textContent;}
+      else if(d.status==="error"){clearCoachDraft();coachMode="offline";coachModeKnown=true;coachNotice=String(d.error||d.text||"GnaniAI could not reply. Offline coaching remains available.").slice(0,600);updateProviderStatus();}
+      return;
+    }
     if(d.source==="tts"){
       if(document.hidden)return;
       if(d.status==="speech_level"){audioPose(d.level);return;}
       if(d.status==="speech_range")return;
-      if(d.status==="speaking"){resetVoicePose();voiceState="Speaking";}
+      if(d.status==="preparing"){resetVoicePose();voiceState="Preparing voice";}
+      else if(d.status==="speaking"){resetVoicePose();voiceState="Speaking";}
       else if(["speech_done","done","error","interrupted","stopped"].includes(d.status)){resetVoicePose();if(["Speaking","Preparing voice"].includes(voiceState))voiceState=d.status==="interrupted"?"Interrupted":"Ready";if(d.status==="error")notice(d.error||"The phone voice could not finish. Your reply is still in the transcript.",true);}
       voiceFeedback();return;
     }
@@ -316,11 +375,11 @@
     else if(d.status==="stopped"||d.status==="interrupted"){voiceState=d.status==="interrupted"?"Interrupted":"Ready";resetVoicePose();}
     voiceFeedback();
   });
-  document.addEventListener("visibilitychange",()=>{if(document.hidden){native("speech_stop").catch(()=>{});native("stop_speaking").catch(()=>{});voiceState="Ready";resetVoicePose();voiceFeedback();}else if(data&&!$("#g8-layer .g8-sheet"))api("/v8/state").then(render).catch(()=>{});});
+  document.addEventListener("visibilitychange",()=>{if(document.hidden){cancelCoach();native("speech_cancel").catch(()=>{});native("stop_speaking").catch(()=>{});voiceState="Ready";resetVoicePose();voiceFeedback();}else{refreshGnaniStatus();if(data&&!$("#g8-layer .g8-sheet"))api("/v8/state").then(render).catch(()=>{});}});
   document.addEventListener("keydown",e=>{if(e.key==="Escape"&&$("#g8-layer .g8-sheet")){close();e.preventDefault();}if(e.key==="Tab"&&$("#g8-layer .g8-sheet")){const items=all('#g8-layer button:not(:disabled),#g8-layer input:not(:disabled),#g8-layer select,#g8-layer textarea');if(items.length){const first=items[0],last=items[items.length-1];if(e.shiftKey&&document.activeElement===first){last.focus();e.preventDefault();}else if(!e.shiftKey&&document.activeElement===last){first.focus();e.preventDefault();}}}});
   window.addEventListener("hashchange",()=>{if(location.hash.includes("?")){notificationRoute();return;}const next=location.hash.slice(1);if(["today","plan","progress","you"].includes(next)&&next!==tab){tab=next;render();}else if(next==="coach")coach(context);});
   window.addEventListener("gritfit:route",e=>{const d=e.detail||{};context=d.window_id||d.session_id||context;if(d.action==="move"&&session(context))scheduleForm(session(context).routine_id,context);else if(d.action==="unwell")restForm((session(context)||{}).routine_id);else if(d.action==="start"&&session(context))detail(session(context));else if(d.route==="coach")coach(context);});
   window.GritfitV8={refresh:async()=>{await api("/v8/state");render();},openSession:id=>{if(session(id))detail(session(id));}};
-  try{await api("/v8/state");shell();render();notificationRoute();}catch(e){if(e.status===401){data=null;shell();render();}else{shell();$("#g8-main").innerHTML='<section class="g8-intro"><h1>Your records are still yours.</h1><p>'+E(e.message)+'</p>'+button("Try opening again","reload",null,"primary")+'</section>';const b=$('[data-act="reload"]');if(b)b.addEventListener("click",()=>location.reload());}}
+  try{await api("/v8/state");shell();render();notificationRoute();refreshGnaniStatus();}catch(e){if(e.status===401){data=null;shell();render();}else{shell();$("#g8-main").innerHTML='<section class="g8-intro"><h1>Your records are still yours.</h1><p>'+E(e.message)+'</p>'+button("Try opening again","reload",null,"primary")+'</section>';const b=$('[data-act="reload"]');if(b)b.addEventListener("click",()=>location.reload());}}
 })();
 

@@ -81,11 +81,12 @@ class CoachVoice(private val context:Context,private val event:(JSONObject)->Uni
                 override fun onEvent(eventType:Int,params:Bundle?){}
             })
             r.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE,"en-US").putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS,true)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE,"en-IN").putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS,true)
                 .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true).putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,1))
         }
     }
     fun stop(){recognitionRequests.next();recognizer?.cancel();listening=false;audio.abandonAudioFocusRequest(focus);emit("stopped")}
+    fun finishListening(){if(listening){listening=false;recognizer?.stopListening();emit("processing")}}
     private fun emit(state:String){event(JSONObject().put("status",state))}
     fun speak(text:String,gender:String,style:String,voiceId:String?=null,answer:(JSONObject?,String?)->Unit) {
         require(text.isNotBlank() && text.length<=1200){"Choose a coach reply of at most 1,200 characters."}

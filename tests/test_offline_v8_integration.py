@@ -121,5 +121,32 @@ class OfflineV8Integration(unittest.TestCase):
         self.assertEqual(self.ok('/device/pledge-alerts',native=True)['alerts'],[])
         self.assertEqual(len(self.ok('/state')['state']['routines']),1)
 
+    def test_restore_keeps_long_rest_with_remapped_scope_and_no_unknown_fields(self):
+        self.ok('/auth/local',{'name':'Ari'})
+        body=self.ok('/v8/routines',{'name':'Gym','activity':'gym','mode':'personal','timezone':'UTC','slots':[{'day':day,'start':'12:00','end':'13:00'} for day in range(7)]})
+        old_id=body['state']['routines'][0]['id']
+        self.ok('/v8/rest',{'routine_ids':[old_id],'until_date':'2027-03-01'})
+        backup=self.ok('/v8/export');backup['state']['rest']['private_untrusted_field']='discard-me'
+        backup['state']['rest']['protections'][0]['untrusted']='discard-me'
+        restored=self.ok('/v8/import',{'backup':backup})['state']
+        new_id=restored['routines'][0]['id']
+        self.assertNotEqual(old_id,new_id)
+        self.assertEqual(restored['rest']['protections'][0]['routine_ids'],[new_id])
+        self.assertNotIn('discard-me',json.dumps(restored['rest']))
+        self.now+=timedelta(days=40)
+        future=[item for item in self.ok('/state')['state']['sessions'] if item['routine_id']==new_id and item['opens_at'].startswith('2027-02-13')]
+        self.assertTrue(future);self.assertEqual(future[0]['state'],'rest')
+
+    def test_restore_rejects_duplicate_routine_and_agreement_ids_and_bad_rest_scope(self):
+        rid=self.personal_history();backup=self.ok('/v8/export')
+        duplicate=deepcopy(backup);duplicate['state']['routines'].append(deepcopy(duplicate['state']['routines'][0]))
+        repeated_agreements=deepcopy(backup);repeated_agreements['state']['agreements']=[{'id':'same-agreement'},{'id':'same-agreement'}]
+        invalid_rest=deepcopy(backup);invalid_rest['state']['rest']={'session_ids':[],'routine_ids':[rid],'created_at':self.now.isoformat(),'protections':[{'routine_ids':['unknown'],'until_date':'2027-03-01','created_at':self.now.isoformat()}]}
+        for bad in (duplicate,repeated_agreements,invalid_rest):
+            with self.subTest(backup=bad):
+                before=deepcopy(self.workspace)
+                self.assertEqual(self.call('/v8/import',{'backup':bad})['status'],400)
+                self.assertEqual(self.workspace,before)
+
 
 if __name__=='__main__':unittest.main()
