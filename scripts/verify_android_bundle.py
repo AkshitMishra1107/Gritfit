@@ -3,6 +3,7 @@ from argparse import ArgumentParser
 from io import BytesIO
 from hashlib import sha256
 from pathlib import Path
+import re
 from zipfile import ZipFile, is_zipfile
 
 
@@ -18,6 +19,16 @@ def verify(path):
     with ZipFile(path) as apk:
         require(apk.testzip() is None, "Damaged APK archive")
         names = set(apk.namelist())
+        dex = b"".join(apk.read(name) for name in names if re.fullmatch(r"classes\d*\.dex", name))
+        for component in ("GnaniAssistant", "GnaniSecrets", "GnaniSettingsActivity", "GnaniRecorder", "GnaniPlayback"):
+            require(f"Lin/gritfit/companion/{component};".encode() in dex,
+                    f"Missing native coach component: {component}")
+        require(b"GnaniLiveInstrumentedTest" not in dex and b"GnaniSettingsInstrumentedTest" not in dex,
+                "Instrumentation tests must not ship in the phone release")
+        require(not any("gnani-live-synthetic" in name for name in names),
+                "Synthetic acceptance audio must not ship in the phone release")
+        require(re.search(rb"vach_[A-Za-z0-9_]{40,}", dex) is None,
+                "Possible embedded provider credential in phone code")
         web = ["index.html", "app.js", "android.js", "app-v4.js", "app-v8.js", "v4.css", "v8.css", "privacy.html", "terms.html"]
         web.extend(f"assets/coach-{coach}.png" for coach in ("bumi", "nori", "pip"))
         for relative in web:
@@ -49,6 +60,7 @@ def verify(path):
         require(any("mlkit_label" in n for n in models) and any("mlkit_pose" in n for n in models),
                 "Check bundled image labeling and pose detection models")
         print("Phone UI, three coaches, both ARM runtimes, local rules and time zones verified.")
+        print("Native Gnani components verified; no live-test classes, synthetic acceptance audio or embedded Gnani key in phone code.")
         print("Model assets:", ", ".join(models))
 
 

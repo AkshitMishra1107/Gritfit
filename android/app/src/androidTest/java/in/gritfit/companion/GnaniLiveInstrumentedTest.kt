@@ -8,6 +8,8 @@ import android.os.Bundle
 import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.chaquo.python.Python
+import com.chaquo.python.android.AndroidPlatform
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
@@ -101,21 +103,33 @@ class GnaniLiveInstrumentedTest {
                 "speech_done" -> speechFinished.countDown()
             }
         })
-        var stage = "synthetic_context"
+        var stage = "synthetic_context_python_start"
         try {
+            // Bootstrap Chaquopy against the real Application context. Its runtime assets and
+            // extraction/cache paths belong to the app, while only workspace.bin is isolated.
+            // A cold process must not bootstrap Python against the filesDir wrapper below.
+            if (!Python.isStarted()) Python.start(AndroidPlatform(target.applicationContext))
+            stage = "synthetic_context_workspace"
             val workspace = LocalWorkspace(context)
+            stage = "synthetic_context_profile"
             local(workspace, "/auth/local", JSONObject().put("name", "Synthetic live integration profile"))
             val tomorrow = LocalDate.now(ZoneOffset.UTC).plusDays(1)
+            stage = "synthetic_context_routine"
             local(workspace, "/v8/routines", JSONObject()
                 .put("name", "Synthetic gentle walk").put("goal", "A small comfortable activity")
                 .put("reason", "Synthetic test context only").put("timezone", "UTC")
                 .put("activity", "walk").put("mode", "personal").put("verification", "photo")
                 .put("reminders", false).put("slots", JSONArray().put(JSONObject()
                     .put("day", tomorrow.dayOfWeek.value - 1).put("start", "12:00").put("end", "12:10"))))
+            stage = "synthetic_context_state"
             val before = local(workspace, "/v8/state").getJSONObject("state")
+            stage = "synthetic_context_session_selection"
+            assertTrue("Synthetic routine must create a selectable session.", before.optJSONArray("sessions")?.length()?.let { it > 0 } == true)
             val sessionId = before.getJSONArray("sessions").getJSONObject(0).getString("id")
+            stage = "synthetic_context_safety_snapshot"
             val unchanged = actionState(before)
             assertTrue("Synthetic context must have no delivery or financial setup.", noExternalEffects(before))
+            report("synthetic_context_ready", true)
 
             stage = "chat"
             val query = runBlocking { withTimeout(75_000) {
@@ -173,9 +187,14 @@ class GnaniLiveInstrumentedTest {
             assertTrue("Settings must remain verified with unchanged consent.",
                 secrets.revision() == initialRevision && secrets.status().getBoolean("live_verified"))
             report("budgets_and_no_unconfirmed_changes", true)
-        } catch (_: Exception) {
+        } catch (error: Exception) {
             // Do not let transport exceptions or JSON diagnostics expose provider bodies.
-            throw AssertionError("Live Gnani check failed at stage: $stage; no automatic retry was made.")
+            // Fixture-only diagnostics expose a class and known flags, never exception text,
+            // response bodies, saved settings, provider replies or a chained exception cause.
+            val diagnostic = if (stage.startsWith("synthetic_context_"))
+                "; exception_type=${error.javaClass.simpleName}; python_started=${Python.isStarted()}; isolated_directory_exists=${directory.isDirectory}"
+                else ""
+            throw AssertionError("Live Gnani check failed at stage: $stage$diagnostic; no automatic retry was made.")
         } finally {
             try {
                 instrumentation.runOnMainSync { assistant.close() }
@@ -195,7 +214,8 @@ class GnaniLiveInstrumentedTest {
 
     private fun local(workspace: LocalWorkspace, path: String, body: JSONObject? = null): JSONObject {
         val result = workspace.request(path, if (body == null) "GET" else "POST", body)
-        assertTrue("Synthetic local request must succeed.", result.getInt("status") in 200..299)
+        val status = result.getInt("status")
+        assertTrue("Synthetic local request $path must succeed (status=$status).", status in 200..299)
         return result.getJSONObject("body")
     }
 
