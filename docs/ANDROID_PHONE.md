@@ -1,5 +1,7 @@
 # Gritfit on Android
 
+The current signed candidate is **0.10.0**, code 11. Use [the current installation guide](android-install-and-test.md) and [verified release record](planning/iteration-014-managed-release.md). The managed build has working contextual Gnani replies, natural speech playback and synthetic transcription verified on Android 9; it needs no provider key on the phone. Older personal-key/server-mode instructions below apply only to those optional modes. Real microphone, camera, SIM SMS and Huawei background acceptance remain the owner's phone trial.
+
 ## Install and try your first session
 
 1. Copy only the signed `dist/gritfit.apk` to your ARM Android 9 or newer phone. Open it in Files. If Android asks, allow that file manager to install this package, then turn the permission back off. An older debug build may have a different signature. Export anything you need before removing it. A server profile and a standalone profile are separate.
@@ -11,7 +13,7 @@
 
 ### Copy by USB to the Huawei P20 Lite
 
-Connect the phone with a data-capable USB cable, unlock it and choose File transfer on the phone. Copy `dist/gritfit-0.9.0.apk` into its Download folder using Windows File Explorer. Open the APK from the phone's Files app. USB debugging is not needed for this method. Keep an existing signed installation and install this as an update when Android offers that option. If Android reports a signature conflict, export the old app's records before considering removal.
+Connect the phone with a data-capable USB cable, unlock it and choose File transfer on the phone. Copy `dist/gritfit-0.10.0.apk` into its Download folder using Windows File Explorer. Open the APK from the phone's Files app. USB debugging is not needed for this method. Keep an existing signed installation and install this as an update when Android offers that option. If Android reports a signature conflict, export the old app's records before considering removal.
 
 For the first trial, set up a personal activity, use Done and Undo, edit its schedule, and preview an actual available voice in You. Then test a camera check-in and a test reminder. A SIM is only needed when testing SMS with a consenting recipient. There is no server to keep running after copying the APK.
 
@@ -23,14 +25,18 @@ The optional laptop helper shares only the signed APK and stops after two hours.
 
 After installation the laptop can be turned off. A SIM is needed only for the optional SMS agreement. Choose a working default SMS SIM in Android settings if you have two, confirm its included SMS allowance and ask the friend to check their reply costs.
 
-The APK bundles the interface, scheduling rules, offline coach replies, time zones, image labeling, pose detection and equipment classifier. Essential local features need no server login, payment card, API key or laptop. Optional contextual Gnani AI and natural voice need internet access, a personal key and available free credits. The encrypted workspace uses Android Keystore. A camera check-in uses memory and discards the image. The app keeps assessment outcomes and times. There is no gallery upload. A still photo can suggest activity context but cannot establish effort, duration, identity or whether a picture is being replayed.
+The APK bundles the interface, scheduling rules, offline coach replies, time zones, image labeling, pose detection and equipment classifier. Essential local features need no server login, payment card, API key or laptop. Optional contextual Gnani AI and natural voice need internet and available free credits; the current managed APK needs no personal key on the phone. The encrypted workspace uses Android Keystore. A camera check-in uses memory and discards the image. The app keeps assessment outcomes and times. There is no gallery upload. A still photo can suggest activity context but cannot establish effort, duration, identity or whether a picture is being replayed.
 
 The coach uses English. Its small conversation panel expands without losing its context or transcript. With Gnani enabled, tap to talk and tap to finish: Prisma transcribes the recording, Evon answers using relevant plan context, and Timbre speaks the reply. The character moves with actual playback levels. Closing the conversation or pressing Stop cancels the turn. A proposed plan change needs confirmation. Offline replies and device speech remain explicitly labelled fallbacks.
 
 ### Set up the natural Gnani coach
 
+For the current managed APK, tap Coach, review the privacy choices and tap **Activate**. Optionally allow cloud tap-to-talk and microphone access. Choose warm/energetic and male/female independently of the character. No provider key or account login is required on the phone. The managed limit is ten shared chat/speech/transcription requests per phone per UTC day, with additional service limits and finite free credits. Actual chat, native playback and synthetic transcription passed; test the physical microphone and voice quality on the Huawei.
+
+The following numbered instructions apply only to an optional personal-key build, not the managed release:
+
 1. In your Gnani account, check that free credits remain and paid billing/top-up is disabled. The free allocation is finite. Gritfit does not buy credits or enable billing.
-2. Use a new personal key with STT, TTS and LLM access. The desktop testing key needs replacement because it appeared in a tool trace. Do not send your new key in chat or put it in GitHub.
+2. Use a private personal key with STT, TTS and LLM access. Do not send the key in chat or put it in GitHub.
 3. On the phone, open **You → Gnani settings**. Enter the key directly in the native settings screen. Confirm the cloud-context choice and, if wanted, cloud microphone transcription. The key is encrypted on that phone and is excluded from backups and the APK.
 4. Keep the daily request cap low for testing. The default is 60 shared requests per day; a spoken conversation turn can consume three. Additional text, speech and recording limits apply. These are local limits, not a live account-balance check. Authentication, payment or quota errors disable cloud access until you explicitly reconnect.
 5. Choose warm or energetic speech and male or female voice independently of Bumi, Pip or Nori. Preview Shlok, Poorvi, Trupti or Pranav. Illness and protected rest select a warm reply. With no Gnani key, preview/select an installed device voice instead; available voices depend on the phone.
@@ -64,19 +70,19 @@ Use JDK 17, Gradle 8.11.1, Node 22, Python 3.11, Android SDK platform 36 and bui
 npm ci --prefix scripts/android-ui
 node --test tests/test_web_v4.mjs
 python -m unittest discover -s tests
-gradle -p android :app:assembleRelease :app:testDebugUnitTest
-python scripts/verify_android_bundle.py android/app/build/outputs/apk/release/app-release-unsigned.apk
-python scripts/sign_apk.py android/app/build/outputs/apk/release/app-release-unsigned.apk --signer "$env:ANDROID_HOME/build-tools/35.0.0/lib/apksigner.jar"
-python scripts/verify_android_bundle.py dist/gritfit.apk
+gradle -p android :app:assembleRelease :app:testDebugUnitTest -PgritfitCoachProxyUrl=https://gritfit-coach-proxy.akshitmishra117.workers.dev
+python scripts/verify_android_bundle.py android/app/build/outputs/apk/release/app-release-unsigned.apk --coach-origin https://gritfit-coach-proxy.akshitmishra117.workers.dev
+# On the publisher's Windows laptop, preserve the existing release certificate:
+.\scripts\package_android_release.ps1
 ```
 
-Use a fresh x86_64 API 28 emulator for `gradle -p android :app:connectedDebugAndroidTest -PgritfitEmulator=true`. The UI smoke test creates a disposable profile only on a fresh emulator. Tests do not send carrier SMS. Check camera accuracy, voice availability, delivery and lock-screen reminders on the target phone before distributing widely.
+Use a disposable x86_64 API 28 emulator with `-PgritfitEmulator=true` for instrumentation. Select tests appropriate to the build: personal-key fixture tests and managed activation have different setup contracts. Live tests require explicit opt-in and existing native consent; do not run them as unattended CI. The current UI smoke test preserves/restores pre-existing encrypted workspace files and requires cloud/background/SMS delivery disabled. Tests do not send carrier SMS. Check camera accuracy, microphone/voice, delivery and lock-screen reminders on the target phone before distributing widely.
 
 The build downloads a checksum-pinned [EfficientNet-Lite0 model](https://ai.google.dev/edge/mediapipe/solutions/vision/image_classifier) for equipment labels. The app loads it through [bundled ML Kit image labeling](https://developers.google.com/ml-kit/vision/image-labeling/custom-models/android). No model download is needed on the phone.
 
 On Windows the release identity is in `%LOCALAPPDATA%\Gritfit\signing`, outside the checkout. Back it up privately. Losing it prevents compatible signed updates. Never share the signing directory, password, local database or exported user data.
 
-## Verification for 0.9.0
+## Historical verification for 0.9.0
 
 The rules run passed 372 Python tests. The native JVM suite passed 45 tests. All eight Android 9 emulator tests passed, including encrypted Gnani settings, persistent usage reservations, quota disabling and the packaged coach-cancellation regression. No tests were skipped. Live Evon chat and Timbre voice-generation requests with the authorised test key returned HTTP 200; the latter returned playable WAV audio.
 

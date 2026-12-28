@@ -14,7 +14,7 @@ if(-not ($badging -match "native-code: 'arm64-v8a' 'armeabi-v7a'")){throw 'Missi
 & $python scripts/verify_android_bundle.py $source --coach-origin $CoachOrigin
 if($LASTEXITCODE -ne 0){throw 'Unsigned package verification failed.'}
 $output=Join-Path $taskRoot "dist/gritfit-$Version.apk"
-& $python scripts/sign_apk.py $source --signer .tools/android-sdk/build-tools/35.0.0/lib/apksigner.jar --output $output
+& $python scripts/sign_apk.py $source --signer .tools/android-sdk/build-tools/35.0.0/lib/apksigner.jar --output $output --require-existing-key --expected-certificate-sha256 3d01773f6c61da028d4c4b41b3d321468684d36720b8c3511cc91c4958fae218
 if($LASTEXITCODE -ne 0){throw 'Release signing failed.'}
 & $python scripts/verify_android_bundle.py $output --coach-origin $CoachOrigin
 if($LASTEXITCODE -ne 0){throw 'Signed package verification failed.'}

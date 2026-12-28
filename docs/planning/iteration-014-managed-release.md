@@ -29,14 +29,19 @@ The code deployment with the corrected fetch binding is `2be89da7-6cac-45dc-974e
 | Native managed activation | Succeeded through native consent UI | No provider key entered on emulator; local usage retained |
 | Real managed contextual chat → TTS → STT | Passed in 23.251 seconds | Exactly three local reservations, real Gnani reply, native playback completed, nonempty transcription of synthetic speech |
 | Confirmation and external-effect guard | Passed in same live test | Advice did not change activities without confirmation; no SMS, ledger, agreement or payment generated |
+| Current Android onboarding and connected UI | Passed in 13.49 seconds | Four tabs, scene opens full coach, actual rendered local reply, expansion preserves transcript/draft, pending Close prevents late speech, dark mode and character save; encrypted pre-existing workspace preserved/restored; no cloud activation |
 
 The first managed live attempt failed before speech and used one conservative local reservation. It was preserved. The final successful test used the corrected relay and existing free allocation. The final receipt is `.tools/iteration-014-managed-live.log`; it contains fixed statuses and assertions, not provider content or secrets. Earlier failed receipts remain available locally. Playback receipts are in `.tools/iteration-013-playback-runtime.log`.
+
+The final onboarding regression was updated from its stale first-save expectation to the current Today-first flow. It ran against the installed managed Android test build, not the desktop preview. Its isolation required cloud/SMS/background delivery to be disabled and preserved the existing encrypted workspace files rather than clearing application data or Gnani reservations. Receipt: `.tools/iteration-014-onboarding-runtime.log`.
 
 ## Package and owner acceptance
 
 The phone candidate is version 0.10.0, code 11, Android 9+, with ARM64 and ARMv7 offline runtimes. The signing/verification step must record its actual artifact hash below after completion. `scripts/package_android_release.ps1` checks version, architectures, current web assets, required offline models/runtime, absence of live-test content/provider keys, the public managed origin and the APK signature using the existing private publisher identity.
 
-Package receipt: **pending final build/signature verification**.
+Package receipt: **verified signed `dist/gritfit-0.10.0.apk`**, 125,525,345 bytes. SHA-256: `6370becda222e525ce3d65d0261bdc8ab445630e5701e405c432d6fb3c592731`. The `dist/gritfit.apk` alias points to the same package. Release assembly and release vital lint passed; both pre-signing and signed-package checks passed, including the public managed origin and current scene assets.
+
+The publisher certificate SHA-256 is `3d01773f6c61da028d4c4b41b3d321468684d36720b8c3511cc91c4958fae218`, matching the previous 0.9.1 APK. A sandbox signing environment initially selected a different local identity; that candidate was rejected before delivery and replaced using the original host publisher key. Packaging now requires an existing key and this expected certificate, refusing an accidental replacement identity. The final artifact uses the original identity and supports an in-place update. The compatible signing receipt is `.tools/iteration-014-phone-signature-compatible.log`.
 
 The owner still needs to test the real microphone/transcript quality, voice preference and pronunciation, camera relevance/temporary evidence, consenting two-way SIM SMS and Huawei background/battery behavior. Synthetic STT proves the real endpoint and native format; it is not a microphone recording test. Photo context cannot prove effort or defeat all cheating. Carrier delivery, exact reminder visibility and uninstall-triggered messages cannot be guaranteed by a desktop test.
 
