@@ -20,7 +20,7 @@ def verify(path):
         require(apk.testzip() is None, "Damaged APK archive")
         names = set(apk.namelist())
         dex = b"".join(apk.read(name) for name in names if re.fullmatch(r"classes\d*\.dex", name))
-        for component in ("GnaniAssistant", "GnaniSecrets", "GnaniSettingsActivity", "GnaniRecorder", "GnaniPlayback"):
+        for component in ("GnaniAssistant", "GnaniSecrets", "GnaniSettingsActivity", "GnaniRecorder", "GnaniPlayback", "ManagedCoachTransport", "NativeReadiness"):
             require(f"Lin/gritfit/companion/{component};".encode() in dex,
                     f"Missing native coach component: {component}")
         require(b"InstrumentedTest" not in dex and b"gritfit-no-network-fixture" not in dex,
@@ -29,7 +29,7 @@ def verify(path):
                 "Synthetic acceptance audio must not ship in the phone release")
         require(re.search(rb"vach_[A-Za-z0-9_]{40,}", dex) is None,
                 "Possible embedded provider credential in phone code")
-        web = ["index.html", "app.js", "android.js", "app-v4.js", "app-v8.js", "v4.css", "v8.css", "privacy.html", "terms.html"]
+        web = ["index.html", "app.js", "android.js", "app-v4.js", "app-v8.js", "v4.css", "v8.css", "coach-scene.css", "privacy.html", "terms.html", "assets/coach-bumi-walk-v1.png"]
         web.extend(f"assets/coach-{coach}.png" for coach in ("bumi", "nori", "pip"))
         for relative in web:
             actual = apk.read("assets/" + relative)

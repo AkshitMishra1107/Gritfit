@@ -30,7 +30,7 @@ import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Manual, disposable-emulator checks. Never include this class in a credential-fixture suite.
- * Configure the real key and all consents only in GnaniSettingsActivity, not in test arguments.
+ * Configure the private coach and consents only through native settings, not test arguments.
  * Run the live method by its exact method selector: it makes one chat, one TTS and one STT
  * request, with no retry, and retains the real local usage reservations even on failure.
  */
@@ -293,7 +293,9 @@ class GnaniLiveInstrumentedTest {
             multipart = output.toByteArray()
             secrets.reserve(sttSeconds = 8)
             val revision = secrets.revision()
-            val response = GnaniHttp().post(GnaniPolicy.STT_PATH, secrets.apiKey(),
+            val http = if (BuildConfig.COACH_PROXY_URL.isBlank()) GnaniHttp()
+                else GnaniHttp(ManagedCoachTransport(BuildConfig.COACH_PROXY_URL))
+            val response = http.post(GnaniPolicy.STT_PATH, secrets.credential(),
                 "multipart/form-data; boundary=$boundary", requireNotNull(multipart), 32768, GnaniCall())
             try {
                 if (GnaniPolicy.blocks(response.status)) secrets.block(response.status)
