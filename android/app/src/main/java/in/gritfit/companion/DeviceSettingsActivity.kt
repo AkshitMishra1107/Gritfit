@@ -23,6 +23,7 @@ import kotlinx.coroutines.withContext
 class DeviceSettingsActivity : ComponentActivity() {
     private lateinit var status: TextView
     private lateinit var secrets: DeviceSecrets
+    private var pronunciationPreview:CoachVoice?=null
     private val requestHealth = registerForActivityResult(PermissionController.createRequestPermissionResultContract()) { granted ->
         status.text = if (HealthPermission.getReadPermission(ExerciseSessionRecord::class) in granted)
             "Exercise access granted. Press Sync to send eligible exercise sessions." else "Exercise access not granted."
@@ -96,8 +97,35 @@ class DeviceSettingsActivity : ComponentActivity() {
                 if (enabled) BackgroundWork.refreshReminders(this)
             }
         }
-        toggle("Read reminders aloud with the phone's voice", "voice_reminders")
-        text("Spoken reminders use an installed offline Android voice. They may be heard by people nearby. They respect silent mode and 9 PM–8 AM quiet hours. Android can delay background work. Phone reminders work without internet; optional server mode needs its host to be reachable.", 14f)
+        toggle("Read reminders aloud", "voice_reminders")
+        text("Spoken reminders may use the optional online Gnani voice when cloud coaching is enabled, or an installed offline Android voice. Only generic reminder text is sent for online speech; private reflections use the device voice. Reminders speak only while the phone is unlocked and respect quiet hours, silent mode and Do Not Disturb. People nearby may hear them. Android can delay background work. Phone notifications work without internet; online voices and optional server mode need a connection.", 14f)
+        text("How your name sounds (optional)",20f)
+        text("Use a spelling hint for greetings, such as Akshi → Ak shee. This changes spoken greetings only. Your profile name and written conversation stay the same. The hint stays in this phone's voice settings and is cleared on reset or restore. If online voice is chosen, the adjusted greeting is sent for synthesis. This preview uses an installed offline phone voice.",14f)
+        val voicePreferences=getSharedPreferences("gritfit_voice",MODE_PRIVATE)
+        val nameSpelling=EditText(this).apply { hint="Name as displayed in Gritfit";setSingleLine(true);filters=arrayOf(android.text.InputFilter.LengthFilter(80));setText(voicePreferences.getString("name_spelling",""));layout.addView(this) }
+        val namePronunciation=EditText(this).apply { hint="Say it as";setSingleLine(true);filters=arrayOf(android.text.InputFilter.LengthFilter(80));setText(voicePreferences.getString("name_pronunciation",""));layout.addView(this) }
+        fun pronunciationValues():Pair<String,String> {
+            val spelling=nameSpelling.text.toString().trim();val spoken=namePronunciation.text.toString().trim()
+            require((spelling.isBlank() && spoken.isBlank()) || (spelling.isNotBlank() && spelling.none { it.isISOControl() } && SpokenValues.validPronunciation(spoken))){"Enter your displayed name and a pronunciation using letters, spaces, apostrophes or hyphens. Clear both fields to remove it."}
+            return spelling to spoken
+        }
+        button("Save name pronunciation") {
+            try {
+                val (spelling,spoken)=pronunciationValues()
+                check(voicePreferences.edit().putString("name_spelling",spelling).putString("name_pronunciation",spoken).commit())
+                status.text=if(spelling.isBlank())"Name pronunciation removed." else "Greeting pronunciation saved on this phone. Your profile name is unchanged."
+            } catch(e:Exception) { status.text=e.message ?: "Name pronunciation could not be saved." }
+        }
+        button("Preview my greeting on this phone") {
+            try {
+                val (spelling,spoken)=pronunciationValues();require(spelling.isNotBlank()){"Enter a name and pronunciation to preview."}
+                val preview=pronunciationPreview ?: CoachVoice(this,{}).also { pronunciationPreview=it }
+                preview.stopSpeaking()
+                preview.speak(SpokenValues.pronounceName("Hi, $spelling. Your next step can fit today.",spelling,spoken),voicePreferences.getString("gender","female").orEmpty(),voicePreferences.getString("style","warm").orEmpty(),voicePreferences.getString("voice_id","")?.takeIf { it.isNotBlank() }) { _,error ->
+                    status.text=error ?: "Preview uses the available installed phone voice. No online request was made."
+                }
+            } catch(e:Exception) { status.text=e.message ?: "The greeting could not be previewed." }
+        }
         text(if(ScheduleAlarms.exactAllowed(this)) "Precise alarm access is available. Device power settings can still affect reminders." else "Precise alarms are unavailable. Android may delay reminders.",14f)
         button("Send a test reminder in ten seconds") {
             status.text=try { ScheduleAlarms.test(this);"Test scheduled. Lock your phone to check the private preview." } catch(e:Exception) { e.message ?: "Enable notifications first." }
@@ -123,4 +151,6 @@ class DeviceSettingsActivity : ComponentActivity() {
             ScheduleAlarms.enqueueRebuild(this)
         }
     }
+    override fun onPause() { pronunciationPreview?.stopSpeaking();super.onPause() }
+    override fun onDestroy() { pronunciationPreview?.close();pronunciationPreview=null;super.onDestroy() }
 }

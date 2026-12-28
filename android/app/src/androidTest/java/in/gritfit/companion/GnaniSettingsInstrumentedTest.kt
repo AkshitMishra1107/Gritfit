@@ -21,6 +21,7 @@ class GnaniSettingsInstrumentedTest {
     @Test
     fun nativeKeyInputMasksTextAndExcludesCaptureAndAutofill() {
         assumeTrue("Disposable Android emulator required.", Build.HARDWARE in setOf("ranchu", "goldfish"))
+        assumeTrue("Personal-key build required.", BuildConfig.COACH_PROXY_URL.isBlank())
         val runner = InstrumentationRegistry.getInstrumentation()
         val screen = runner.startActivitySync(Intent(runner.targetContext, GnaniSettingsActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -51,6 +52,24 @@ class GnaniSettingsInstrumentedTest {
                 screen.finish()
             }
         }
+    }
+
+    @Test fun managedSettingsDoNotAskForAnApiKeyOrOwnerAccountConfirmation() {
+        assumeTrue(Build.HARDWARE in setOf("ranchu","goldfish") && BuildConfig.COACH_PROXY_URL.isNotBlank())
+        val runner=InstrumentationRegistry.getInstrumentation()
+        val screen=runner.startActivitySync(Intent(runner.targetContext,GnaniSettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        try { runner.runOnMainSync {
+            assertTrue("Managed settings must not expose an API-key input.",findKeyInput(screen.window.decorView)==null)
+            val labels=mutableListOf<String>()
+            fun collectLabels(view:View) {
+                if(view is android.widget.CheckBox)labels.add(view.text.toString())
+                if(view is ViewGroup)for(index in 0 until view.childCount)collectLabels(view.getChildAt(index))
+            }
+            collectLabels(screen.window.decorView)
+            assertTrue(labels.none { it.contains("my Gnani account",true) || it.contains("free credits available",true) })
+            assertTrue(labels.any { it.contains("relevant plan context",true) })
+            assertTrue(labels.any { it.contains("25 seconds",true) })
+        } } finally { runner.runOnMainSync { screen.finish() } }
     }
 
     private fun findKeyInput(view: View): EditText? {

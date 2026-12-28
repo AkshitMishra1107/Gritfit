@@ -23,7 +23,7 @@ class GnaniCall {
 
 /** Single fixed origin, no redirects or automatic retries, no provider error-body logging. */
 class GnaniHttp(private val transport:GnaniTransport=UrlTransport()) {
-    internal val liveNetwork:Boolean get()=transport is UrlTransport
+    internal val liveNetwork:Boolean get()=transport is UrlTransport || transport is ManagedCoachTransport
     fun post(path:String,key:String,contentType:String,bytes:ByteArray,maximumBytes:Int,call:GnaniCall):GnaniHttpResponse {
         require(GnaniPolicy.officialPath(path)){"Unsupported Gnani endpoint."}
         require(key.length in 8..2000 && key.none { it.isISOControl() }){"Enter a valid Gnani API key in the native settings."}

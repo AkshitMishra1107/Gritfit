@@ -12,9 +12,10 @@ import java.util.concurrent.Executors
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-/** Optional account-key Gnani coach. Local rules remain the only mutation authority. */
+/** Optional managed or personal-key Gnani coach. Local rules remain the mutation authority. */
 class GnaniAssistant(private val context:Context,private val event:(JSONObject)->Unit,private val http:GnaniHttp) {
-    constructor(context:Context,event:(JSONObject)->Unit):this(context,event,GnaniHttp())
+    constructor(context:Context,event:(JSONObject)->Unit):this(context,event,
+        if(BuildConfig.COACH_PROXY_URL.isBlank())GnaniHttp() else GnaniHttp(ManagedCoachTransport(BuildConfig.COACH_PROXY_URL)))
     private val secrets=GnaniSecrets(context)
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO)
     private val executor=Executors.newCachedThreadPool()
@@ -29,6 +30,7 @@ class GnaniAssistant(private val context:Context,private val event:(JSONObject)-
     @Volatile private var queryCall:GnaniCall?=null
     @Volatile private var speechCall:GnaniCall?=null
     @Volatile private var sttCall:GnaniCall?=null
+    @Volatile private var activationCall:GnaniCall?=null
     @Volatile private var closed=false
     private var recordingToken=0L
     private val playback=GnaniPlayback(context,event)
@@ -39,6 +41,37 @@ class GnaniAssistant(private val context:Context,private val event:(JSONObject)-
     fun status()=secrets.status().put("provider","gnani").put("llm_model","evon-v3.5").put("tts_model","timbre-v2.5").put("stt_model","prisma-v3.0")
     fun configured()=!closed && secrets.configured()
     fun speechAvailable()=!closed && secrets.speechAvailable()
+    suspend fun activateManaged(sttConsent:Boolean):JSONObject=withContext(Dispatchers.IO) {
+        checkOpen();check(secrets.managed){"This build uses personal-key settings."}
+        val revision=secrets.revision();val call=GnaniCall()
+        synchronized(beginLock) { check(activationCall==null){"A coach activation is already in progress."};activationCall=call }
+        try {
+            val transport=ManagedCoachTransport(BuildConfig.COACH_PROXY_URL)
+            fun json(response:GnaniHttpResponse):JSONObject {
+                try {
+                    if(response.status !in 200..299)throw GnaniFailure(ManagedCoachPolicy.failure(response.status))
+                    check(response.contentType.substringBefore(';').trim().equals("application/json",true)){"The coach service returned an invalid activation response."}
+                    return JSONObject(String(response.bytes,Charsets.UTF_8))
+                } finally { response.bytes.fill(0) }
+            }
+            val health=json(transport.health(call))
+            if(!health.optBoolean("configured",false) || health.optString("blocked").isNotBlank())
+                throw GnaniFailure("The free coach service is currently unavailable. Offline coaching remains available.")
+            call.checkActive()
+            val install=json(transport.install(call))
+            val expiry=ManagedCoachPolicy.activationExpiry(install.getString("expires_at"))
+            synchronized(beginLock) {
+                call.checkActive();checkOpen();check(activationCall===call){"Coach activation was cancelled."}
+                secrets.activate(install.getString("device_token"),expiry,sttConsent,revision)
+            }
+            // Provisioning is not evidence of successful AI, speech or transcription.
+            status()
+        } catch(e:Exception) {
+            if(e is CancellationException || e is GnaniFailure)throw e
+            // Malformed enrollment JSON must never echo an opaque credential into WebView.
+            throw GnaniFailure("The free coach service could not activate. No coach question or recording was sent. Try again explicitly or use offline coaching.")
+        } finally { synchronized(beginLock) { if(activationCall===call)activationCall=null } }
+    }
     private fun checkOpen() { check(!closed){"This coach session has closed."} }
     private fun coachEvent(status:String,tag:String,id:String="",text:String?=null) {
         event(JSONObject().put("source","coach").put("status",status).put("client_turn_id",tag).put("request_id",id).also { if(text!=null)it.put("text",text) })
@@ -50,6 +83,7 @@ class GnaniAssistant(private val context:Context,private val event:(JSONObject)-
         runCatching { executor.execute { runCatching { LocalWorkspace(context).device("/device/coach-cancel",JSONObject().put("request_id",id)) } } }
     }
     fun cancel(clientTurnId:String?=null) {
+        if(clientTurnId==null)synchronized(beginLock){activationCall?.cancel();activationCall=null}
         val id=synchronized(turnLock) {
             if(clientTurnId!=null && clientTurnId!=activeTag)return
             queryGeneration.next();queryCall?.cancel();queryCall=null;activeTag=null
@@ -60,7 +94,7 @@ class GnaniAssistant(private val context:Context,private val event:(JSONObject)-
     suspend fun query(text:String,sessionId:String?,clientTurnId:String=""):JSONObject=withContext(Dispatchers.IO) {
         checkOpen();require(text.isNotBlank() && text.length<=1000){"Write a coach question of up to 1,000 characters."}
         require(clientTurnId.isBlank() || clientTurnId.matches(Regex("[A-Za-z0-9_-]{1,80}"))){"Invalid coach turn identifier."}
-        cancel()
+        this@GnaniAssistant.cancel()
         val tag=clientTurnId.ifBlank { UUID.randomUUID().toString() }
         val token=synchronized(turnLock) { activeTag=tag;queryGeneration.next() }
         var id=""
@@ -68,10 +102,11 @@ class GnaniAssistant(private val context:Context,private val event:(JSONObject)-
         try {
             val workspace=LocalWorkspace(context)
             val input=JSONObject().put("text",text).also { if(!sessionId.isNullOrBlank())it.put("session_id",sessionId) }
-            if(!configured()) {
+            val knownOffline=http.liveNetwork && NativeReadiness.definitelyOffline(context)
+            if(!configured() || knownOffline) {
                 val result=workspace.request("/v8/coach","POST",input)
                 checkTurn(token)
-                result.optJSONObject("body")?.put("coach_mode","offline")?.put("coach_notice","Offline guided coach. Configure Gnani with available free credits for conversational AI.")
+                result.optJSONObject("body")?.put("coach_mode","offline")?.put("coach_notice",if(knownOffline)"No network connection. Your guided coach and local plan remain available. No cloud request was made." else if(secrets.managed)"Offline guided coach. Activate the free private coach for contextual AI; service limits apply." else "Offline guided coach. Configure Gnani with available free credits for conversational AI.")
                 coachEvent("done",tag)
                 return@withContext result
             }
@@ -129,19 +164,20 @@ class GnaniAssistant(private val context:Context,private val event:(JSONObject)-
     private fun safeNotice(error:Exception)=when {
         error is GnaniFailure->error.message.orEmpty()
         error is IllegalStateException && error.message?.contains("cap") == true->"Today's local cap may be reached. Check native Gnani settings."
-        else->"Check your connection and the Gnani account before trying again. No automatic retry was made."
+        else->if(secrets.managed)"Check your connection and private coach settings before trying again. No automatic retry was made." else "Check your connection and the Gnani account before trying again. No automatic retry was made."
     }
     private class GnaniFailure(message:String):Exception(message)
     private suspend fun post(path:String,type:String,bytes:ByteArray,maximum:Int,call:GnaniCall):GnaniHttpResponse {
-        val key=secrets.apiKey()
+        val key=secrets.credential()
         return suspendCancellableCoroutine { continuation ->
             continuation.invokeOnCancellation { call.cancel() }
             executor.execute {
                 try {
                     val response=http.post(path,key,type,bytes,maximum,call)
                     if(response.status !in 200..299) {
-                        if(GnaniPolicy.blocks(response.status))secrets.block(response.status)
-                        throw GnaniFailure(when(response.status){401,403->"Gnani rejected the credential. Reconnect explicitly in native settings.";402->"Gnani reported a credit or payment limit. Gnani has been disabled.";429->"Gnani reported a quota limit. Gnani has been disabled until an explicit reconnect.";in 300..399->"Gnani redirected the request. The redirect was refused.";else->"Gnani could not finish the request. No automatic retry was made."})
+                        response.bytes.fill(0)
+                        if(GnaniPolicy.blocks(response.status) || (secrets.managed && response.status==503))secrets.block(response.status)
+                        throw GnaniFailure(if(secrets.managed)ManagedCoachPolicy.failure(response.status) else when(response.status){401,403->"Gnani rejected the credential. Reconnect explicitly in native settings.";402->"Gnani reported a credit or payment limit. Gnani has been disabled.";429->"Gnani reported a quota limit. Gnani has been disabled until an explicit reconnect.";in 300..399->"Gnani redirected the request. The redirect was refused.";else->"Gnani could not finish the request. No automatic retry was made."})
                     }
                     if(continuation.isActive)continuation.resume(response) else response.bytes.fill(0)
                 } catch(e:Exception) { if(continuation.isActive)continuation.resumeWithException(e) }
@@ -156,19 +192,32 @@ class GnaniAssistant(private val context:Context,private val event:(JSONObject)-
         stopSpeaking();val token=speechGeneration.next();val revision=secrets.revision()
         event(JSONObject().put("source","tts").put("provider","gnani").put("status","preparing"))
         scope.launch {
+            var speechStage="request"
+            var audioFailure="none"
             try {
-                check(configured()){"Enable Gnani with verified free credits in native settings first."}
+                check(configured()){if(secrets.managed)"Activate the free private coach first." else "Enable Gnani with verified free credits in native settings first."}
                 secrets.reserve(speechChars=spoken.length)
                 val request=JSONObject().put("model","timbre-v2.5").put("voice",voice).put("language","en-IN").put("text",spoken)
                     .put("audio_config",JSONObject().put("sample_rate",24000).put("container","wav"))
                 val call=GnaniCall();speechCall=call
                 if(!speechGeneration.current(token))throw CancellationException()
                 val response=post(GnaniPolicy.TTS_PATH,"application/json",request.toString().toByteArray(Charsets.UTF_8),8_000_000,call)
-                val pcm=try { GnaniAudio.wav(response.bytes) } finally { response.bytes.fill(0) }
+                speechStage="audio_decode"
+                val pcm=try { GnaniAudio.wav(response.bytes) } catch(e:IllegalArgumentException) {
+                    audioFailure=when(e.message) {
+                        "Gnani did not return a supported WAV recording."->"not_wav"
+                        "The Gnani audio file is incomplete."->"incomplete_wav"
+                        "The Gnani audio encoding is unsupported."->"encoding"
+                        "The Gnani audio format is unsupported."->"format"
+                        "The Gnani audio exceeds this phone's playback limit."->"duration_or_data"
+                        else->"unsupported"
+                    };throw e
+                } finally { response.bytes.fill(0) }
                 var handedOff=false
                 try {
                     withContext(Dispatchers.Main) {
                         if(closed || !speechGeneration.current(token) || secrets.revision()!=revision || !configured())throw CancellationException()
+                        speechStage="playback"
                         playback.play(pcm);handedOff=true
                         if(http.liveNetwork)secrets.verified()
                         answer(JSONObject().put("provider","gnani").put("voice_id",voice).put("voice_style",style).put("voice_gender",gender).put("offline",false),null)
@@ -176,7 +225,8 @@ class GnaniAssistant(private val context:Context,private val event:(JSONObject)-
                 } finally { if(!handedOff)pcm.wipe() }
             } catch(e:Exception) {
                 if(e !is CancellationException && speechGeneration.current(token) && !closed)withContext(Dispatchers.Main) {
-                    event(JSONObject().put("source","tts").put("provider","gnani").put("status","error").put("error",safeNotice(e)))
+                    event(JSONObject().put("source","tts").put("provider","gnani").put("status","error").put("error",safeNotice(e))
+                        .put("error_stage",speechStage).put("audio_failure",audioFailure).put("failure_type",when(e){is IllegalArgumentException->"invalid_audio_or_input";is IllegalStateException->"unavailable_state";is java.io.IOException->"transport";is GnaniFailure->"provider_refused";else->"unavailable"}))
                     answer(null,safeNotice(e))
                 }
             } finally { if(speechGeneration.current(token))speechCall=null }
@@ -214,7 +264,7 @@ class GnaniAssistant(private val context:Context,private val event:(JSONObject)-
             val body=JSONObject(String(response.bytes,Charsets.UTF_8));check(body.optBoolean("success",true)){"Gnani could not transcribe that recording."}
             val text=body.optString("transcript").trim().take(1000)
             if(http.liveNetwork)secrets.verified()
-            event(JSONObject().put("status",if(text.isBlank())"stopped" else "result").put("text",text).put("provider","gnani").put("source","stt"))
+            event(JSONObject().put("status",if(text.isBlank())"stopped" else "result").put("text",text).put("provider","gnani").put("source","stt").put("review_required",true))
         } catch(e:Exception) {
             if(e !is CancellationException && !closed && recordingGeneration.current(token))event(JSONObject().put("status","error").put("provider","gnani").put("error",safeNotice(e)))
         } finally { wav.fill(0);multipart?.fill(0);if(recordingGeneration.current(token))sttCall=null }

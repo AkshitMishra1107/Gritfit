@@ -16,12 +16,12 @@ class GnaniSecretsInstrumentedTest {
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val prefs=context.getSharedPreferences("gritfit_gnani_private",0)
         prefs.edit().clear().commit()
-        val store=GnaniSecrets(context)
+        val store=GnaniSecrets(context,"")
         val fixture="gritfit-emulator-only-fixture-key"
         try {
             store.save(fixture,true,true,true,true,2)
             assertTrue(store.configured())
-            assertEquals(fixture,GnaniSecrets(context).apiKey())
+            assertEquals(fixture,GnaniSecrets(context,"").apiKey())
             assertFalse(prefs.all.values.any { it.toString().contains(fixture) })
             assertFalse(store.status().toString().contains(fixture))
             assertFalse(store.status().getBoolean("live_verified"))

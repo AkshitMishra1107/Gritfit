@@ -64,8 +64,19 @@ class LocalUiInstrumentedTest {
             expect("document.querySelector('.g8-month')")
             js("location.hash='coach'")
             expect("document.querySelector('#g8-chat')")
-            js("document.querySelector('#g8-chat-input').value='I am feeling low';document.querySelector('#g8-chat button').click()")
+            js("window.qaCoachRepliesBefore=document.querySelectorAll('#g8-coach-log .g8-bubble:not(.mine)[data-mid]').length;document.querySelector('#g8-chat-input').value='I am feeling low';document.querySelector('#g8-chat button').click()")
             expect("document.querySelector('#g8-coach-log').innerText.includes('I am feeling low')")
+            // A user bubble and an enabled Send button also occur when the native turn fails.
+            // Require a newly persisted, rendered coach bubble with actual reply text, excluding
+            // the provider badge and pending/draft user text. Reply wording may change freely.
+            expect("""(() => {
+                const replies=Array.from(document.querySelectorAll('#g8-coach-log .g8-bubble:not(.mine)[data-mid]'));
+                if(replies.length<=window.qaCoachRepliesBefore)return false;
+                const reply=replies[replies.length-1],style=getComputedStyle(reply),rect=reply.getBoundingClientRect();
+                return !reply.closest('[hidden]') && style.display!=='none' && style.visibility==='visible'
+                    && style.opacity!=='0' && reply.getClientRects().length>0 && rect.width>0 && rect.height>0
+                    && Array.from(reply.childNodes).some(node=>node.nodeType===Node.TEXT_NODE && node.textContent.trim().length>0);
+            })()""")
             expect("!document.querySelector('#g8-chat button').disabled")
             // Hold one real rules response to exercise closing while a reply is
             // pending. No carrier or speech provider is involved in this fixture.

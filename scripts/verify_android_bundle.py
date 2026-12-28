@@ -23,7 +23,7 @@ def verify(path):
         for component in ("GnaniAssistant", "GnaniSecrets", "GnaniSettingsActivity", "GnaniRecorder", "GnaniPlayback"):
             require(f"Lin/gritfit/companion/{component};".encode() in dex,
                     f"Missing native coach component: {component}")
-        require(b"GnaniLiveInstrumentedTest" not in dex and b"GnaniSettingsInstrumentedTest" not in dex,
+        require(b"InstrumentedTest" not in dex and b"gritfit-no-network-fixture" not in dex,
                 "Instrumentation tests must not ship in the phone release")
         require(not any("gnani-live-synthetic" in name for name in names),
                 "Synthetic acceptance audio must not ship in the phone release")

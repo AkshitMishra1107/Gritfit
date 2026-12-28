@@ -90,6 +90,7 @@ class FullAppActivity : ComponentActivity() {
     } }
     private val coachVoice by lazy { CoachVoice(this,::coachEvent) }
     private val gnaniAssistant by lazy { GnaniAssistant(this,::coachEvent) }
+    private var coachActivationDialog:AlertDialog?=null
     private fun startCoachListening() {
         if(onDevice && gnaniAssistant.speechAvailable())gnaniAssistant.startListening() else coachVoice.start()
     }
@@ -440,15 +441,18 @@ class FullAppActivity : ComponentActivity() {
     private fun nativeStatus(): JSONObject {
         val paired = onDevice || DeviceSecrets(this).let { it.baseUrl() == server && it.token().isNotEmpty() }
         val preferences = getSharedPreferences("gritfit_worker",MODE_PRIVATE)
+        val speech=coachVoice.status()
+        val gnani=if(onDevice)gnaniAssistant.status() else JSONObject().put("enabled",false)
+        val sms=AccountabilitySms.capability(this)
         return JSONObject().put("platform","android").put("paired",paired).put("server_url",server)
             .put("mode",if (onDevice) "local" else "server").put("on_device",onDevice)
             .put("usage_permission",UsageCollector.hasPermission(this))
             .put("health_available",HealthConnectClient.getSdkStatus(this) == HealthConnectClient.SDK_AVAILABLE)
             .put("background_sync",preferences.getBoolean("enabled",false)).put("notifications_allowed",ReminderNotifications.allowed(this))
             .put("reminders_enabled",preferences.getBoolean("reminders_enabled",false))
-            .put("speech",coachVoice.status()).put("camera_available",packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY))
-            .put("gnani",if(onDevice)gnaniAssistant.status() else JSONObject().put("enabled",false))
-            .put("sms",AccountabilitySms.capability(this))
+            .put("speech",speech).put("camera_available",packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY))
+            .put("gnani",gnani).put("sms",sms)
+            .put("readiness",NativeReadiness.snapshot(this,speech,gnani,sms,onDevice))
     }
     private fun handleNative(raw: String, reply: AppReply) {
         var id = ""
@@ -488,6 +492,11 @@ class FullAppActivity : ComponentActivity() {
                 "voice_catalog" -> { coachVoice.catalog { result,error -> respond(reply,id,result,error) } }
                 "gnani_status" -> {check(onDevice){"Open your phone workspace to configure the AI coach."};respond(reply,id,gnaniAssistant.status())}
                 "gnani_settings" -> {check(onDevice){"Open your phone workspace to configure the AI coach."};startActivity(Intent(this,GnaniSettingsActivity::class.java));respond(reply,id,JSONObject().put("opened",true))}
+                "gnani_activate" -> {
+                    check(onDevice && BuildConfig.COACH_PROXY_URL.isNotBlank()){"Private coach activation is unavailable in this build."}
+                    check(coachActivationDialog?.isShowing!=true){"Finish the current coach privacy choice first."}
+                    coachActivationDialog=ManagedCoachActivation.show(this,gnaniAssistant){result,error ->respond(reply,id,result,error)}
+                }
                 "coach_query" -> {
                     check(onDevice){"The contextual AI coach is available in the phone workspace."}
                     val words=request.getString("text").trim()
@@ -518,11 +527,15 @@ class FullAppActivity : ComponentActivity() {
                 "speak" -> {
                     val gender=request.optString("voice_gender","female").lowercase();val style=request.optString("voice_style","warm").lowercase()
                     require(gender in setOf("male","female") && style in setOf("warm","energetic")){"Choose a supported voice preference."}
-                    getSharedPreferences("gritfit_voice",MODE_PRIVATE).edit().putString("gender",gender).putString("style",style).putString("voice_id",request.optString("voice_id")).apply()
-                    if(onDevice && gnaniAssistant.configured() && gnaniAssistant.status().optBoolean("enabled")){
-                        coachVoice.stopSpeaking();gnaniAssistant.speak(request.getString("text"),gender,style){result,error -> respond(reply,id,result,error)}
+                    // Private/local/unknown replies stay on device. Cloud speech requires an explicit JSON false.
+                    val localOnly=request.opt("local_only") != false
+                    val voicePreferences=getSharedPreferences("gritfit_voice",MODE_PRIVATE)
+                    val speechText=SpokenValues.pronounceName(request.getString("text"),voicePreferences.getString("name_spelling","").orEmpty(),voicePreferences.getString("name_pronunciation","").orEmpty())
+                    voicePreferences.edit().putString("gender",gender).putString("style",style).putString("voice_id",request.optString("voice_id")).apply()
+                    if(!localOnly && onDevice && gnaniAssistant.configured() && gnaniAssistant.status().optBoolean("enabled")){
+                        coachVoice.stopSpeaking();gnaniAssistant.speak(speechText,gender,style){result,error -> respond(reply,id,result,error)}
                     }else{
-                        gnaniAssistant.stopSpeaking();coachVoice.speak(request.getString("text"),gender,style,request.optString("voice_id").takeIf { it.isNotBlank() }){ result,error -> respond(reply,id,result,error) }
+                        gnaniAssistant.stopSpeaking();coachVoice.speak(speechText,gender,style,request.optString("voice_id").takeIf { it.isNotBlank() }){ result,error -> respond(reply,id,result,error) }
                     }
                 }
                 "stop_speaking" -> {gnaniAssistant.stopSpeaking();coachVoice.stopSpeaking();respond(reply,id,JSONObject().put("stopped",true))}
@@ -550,7 +563,7 @@ class FullAppActivity : ComponentActivity() {
                                         .putString("voice_id",settings.optString("voice_id")).apply()
                                 }
                             }
-                            if(result.getInt("status") in 200..299 && request.optString("path") in setOf("/account","/account/reset","/import","/v8/account","/v8/import")){BackgroundWork.forget(this@FullAppActivity);gnaniAssistant.forget();coachVoice.stop();coachVoice.stopSpeaking()}
+                            if(result.getInt("status") in 200..299 && request.optString("path") in setOf("/account","/account/reset","/import","/v8/account","/v8/import")){BackgroundWork.forget(this@FullAppActivity);gnaniAssistant.forget();coachVoice.stop();coachVoice.stopSpeaking();getSharedPreferences("gritfit_voice",MODE_PRIVATE).edit().remove("name_spelling").remove("name_pronunciation").apply()}
                             if(result.getInt("status") in 200..299 && request.optString("method","GET")!="GET") {
                                 ScheduleAlarms.enqueueRebuild(this@FullAppActivity);BackgroundWork.refreshSms(this@FullAppActivity)
                             }
@@ -640,6 +653,7 @@ class FullAppActivity : ComponentActivity() {
 
     override fun onPause() { gnaniAssistant.cancel();gnaniAssistant.stopListening(false);gnaniAssistant.stopSpeaking();coachVoice.stop();coachVoice.stopSpeaking();web?.onPause(); CookieManager.getInstance().flush(); super.onPause() }
     override fun onDestroy() {
+        coachActivationDialog?.dismiss();coachActivationDialog=null
         localPort?.close(); localPort = null
         mediaPermission?.deny(); filePicker?.onReceiveValue(null)
         gnaniAssistant.close();coachVoice.close();captureRequest=null;speechPermissionReply=null

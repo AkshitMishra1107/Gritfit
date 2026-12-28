@@ -9,10 +9,13 @@ import androidx.activity.ComponentActivity
 
 /** Credentials are entered only in this secure native screen, never in WebView. */
 class GnaniSettingsActivity:ComponentActivity() {
+    private val managedAssistant by lazy { GnaniAssistant(this,{}) }
+    private var managedDialog:android.app.AlertDialog?=null
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val secrets=GnaniSecrets(this);val state=secrets.status();val density=resources.displayMetrics.density
+        if(secrets.managed){managedSettings(secrets,state,density);return}
         val layout=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding((24*density).toInt(),(24*density).toInt(),(24*density).toInt(),(24*density).toInt()) }
         fun text(value:String,size:Float=16f)=TextView(this).apply { text=value;textSize=size;setPadding(0,12,0,12);layout.addView(this) }
         fun check(label:String,checked:Boolean)=CheckBox(this).apply { text=label;isChecked=checked;minHeight=(56*density).toInt();layout.addView(this) }
@@ -47,4 +50,35 @@ class GnaniSettingsActivity:ComponentActivity() {
         layout.addView(Button(this).apply { text="Return to Gritfit";setOnClickListener { finish() } })
         setContentView(ScrollView(this).apply { addView(layout) })
     }
+    private fun managedSettings(secrets:GnaniSecrets,state:org.json.JSONObject,density:Float) {
+        val layout=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding((24*density).toInt(),(24*density).toInt(),(24*density).toInt(),(24*density).toInt()) }
+        fun text(value:String,size:Float=16f)=TextView(this).apply { text=value;textSize=size;setPadding(0,12,0,12);layout.addView(this) }
+        fun check(label:String,checked:Boolean)=CheckBox(this).apply { text=label;isChecked=checked;minHeight=(56*density).toInt();layout.addView(this) }
+        text("Your free private coach",26f)
+        text("Contextual Gnani AI and four natural voices, with no signup, API key or card. Questions, relevant plan context and spoken reply text pass through Gritfit's Cloudflare relay to Gnani. Photos, phone/UPI details, SMS bodies and saved private motivation are excluded. Free service allocation is finite and shared; service can pause when a limit is reached. No billing, automatic top-up or paid provider fallback is enabled.")
+        val status=text(when { state.optString("blocked_reason").isNotBlank()->"Cloud coaching is paused. Explicitly reconnect when the free service is available.";state.optBoolean("live_verified")->"A live coach request has succeeded on this phone.";state.optBoolean("configured")->"Activated. A live AI or voice connection has not been verified yet.";else->"Activate to choose what you share. Offline coaching is ready now." })
+        val enable=check("Enable contextual cloud coaching",state.optBoolean("configured"))
+        val context=check("Share my questions and relevant plan context through Gritfit's relay with Gnani.",state.optBoolean("context_consent"))
+        val stt=check("Allow cloud tap-to-talk: share a recording of up to 25 seconds through the relay with Gnani. Temporary audio is deleted from this phone after use.",state.optBoolean("cloud_stt_enabled"))
+        text("Daily request cap (1–60, shared by chat, speech and transcription; a spoken turn can use three requests)")
+        val cap=EditText(this).apply { inputType=InputType.TYPE_CLASS_NUMBER;setText(state.getJSONObject("caps").optInt("daily_requests",60).toString());layout.addView(this) }
+        val usage=state.getJSONObject("usage")
+        text("Reserved today: ${usage.optInt("requests")} requests; ${usage.optInt("input_chars")} input characters; ${usage.optInt("output_tokens_reserved")} output tokens; ${usage.optInt("speech_chars")} speech characters; ${usage.optInt("stt_seconds")} recording seconds.")
+        text("Local reservations include failed and cancelled requests. The service also enforces per-phone and shared limits before contacting Gnani. These counters do not measure remaining provider credits. Removing activation, reset or import keeps today's local reservations.",14f)
+        text("Voices: warm male Shlok, warm female Poorvi, energetic female Trupti and energetic male Pranav. Natural voices, AI and cloud transcription need internet.",14f)
+        layout.addView(Button(this).apply { text="Activate / explicitly reconnect";setOnClickListener {
+            if(managedDialog?.isShowing!=true)managedDialog=ManagedCoachActivation.show(this@GnaniSettingsActivity,managedAssistant) { result,error ->
+                if(error!=null)status.text=error else if(result?.optBoolean("configured")==true)recreate()
+            }
+        } })
+        layout.addView(Button(this).apply { text="Save privacy and limits";setOnClickListener {
+            try { secrets.saveManaged(enable.isChecked,context.isChecked,stt.isChecked,cap.text.toString().toIntOrNull() ?: 0);enable.isChecked=secrets.enabled();status.text="Privacy choices and local limit saved. No provider request was made." }
+            catch(e:Exception) { status.text=e.message ?: "The settings could not be saved." }
+        } })
+        layout.addView(Button(this).apply { text="Forget activation and disable cloud coach";setOnClickListener { managedAssistant.forget();enable.isChecked=false;context.isChecked=false;stt.isChecked=false;status.text="Private activation and consent removed. Today's local reservations remain." } })
+        layout.addView(Button(this).apply { text="Return to Gritfit";setOnClickListener { finish() } })
+        setContentView(ScrollView(this).apply { addView(layout) })
+    }
+    override fun onPause() { if(BuildConfig.COACH_PROXY_URL.isNotBlank())managedAssistant.cancel();super.onPause() }
+    override fun onDestroy() { managedDialog?.dismiss();if(BuildConfig.COACH_PROXY_URL.isNotBlank())managedAssistant.close();super.onDestroy() }
 }

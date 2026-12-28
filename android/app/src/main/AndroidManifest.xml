@@ -18,7 +18,7 @@
         <intent><action android:name="android.intent.action.VIEW"/><data android:scheme="upi"/></intent>
         <intent><action android:name="android.provider.MediaStore.RECORD_SOUND"/></intent>
     </queries>
-    <application android:label="Gritfit" android:icon="@mipmap/ic_launcher" android:theme="@style/GritfitTheme" android:allowBackup="false" android:networkSecurityConfig="@xml/network_security_config" android:supportsRtl="true">
+    <application android:label="Gritfit" android:icon="@mipmap/ic_launcher" android:theme="@style/GritfitTheme" android:allowBackup="false" android:fullBackupContent="@xml/backup_rules" android:dataExtractionRules="@xml/data_extraction_rules" android:networkSecurityConfig="@xml/network_security_config" android:supportsRtl="true">
         <activity android:name=".FullAppActivity" android:exported="true" android:launchMode="singleTop" android:windowSoftInputMode="adjustResize">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
         </activity>

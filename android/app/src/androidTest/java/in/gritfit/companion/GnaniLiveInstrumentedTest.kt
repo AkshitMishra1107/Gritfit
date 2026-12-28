@@ -26,6 +26,7 @@ import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Manual, disposable-emulator checks. Never include this class in a credential-fixture suite.
@@ -96,10 +97,26 @@ class GnaniLiveInstrumentedTest {
         }
         val speaking = AtomicBoolean(false)
         val speechFinished = CountDownLatch(1)
+        val coachPhase = AtomicReference("not_started")
+        val speechPhase = AtomicReference("not_started")
+        val speechFailure = AtomicReference("none")
+        val audioFailure = AtomicReference("none")
         val assistant = GnaniAssistant(context, { event ->
             // Deliberately retain only statuses, never event text or provider payloads.
+            if (event.optString("source") == "coach") when (event.optString("status")) {
+                "thinking" -> coachPhase.set("thinking")
+                "delta" -> coachPhase.set("provider_reply_received")
+                "error" -> coachPhase.set("error")
+                "done" -> coachPhase.set("done")
+            }
             if (event.optString("source") == "tts") when (event.optString("status")) {
-                "speaking" -> speaking.set(true)
+                "preparing" -> speechPhase.set("preparing")
+                "speaking" -> { speaking.set(true); speechPhase.set("speaking") }
+                "error" -> {
+                    speechPhase.set(event.optString("error_stage").takeIf { it in setOf("request","audio_decode","playback") } ?: "unknown")
+                    speechFailure.set(event.optString("failure_type").takeIf { it in setOf("invalid_audio_or_input","unavailable_state","transport","provider_refused","unavailable") } ?: "unknown")
+                    audioFailure.set(event.optString("audio_failure").takeIf { it in setOf("none","not_wav","incomplete_wav","encoding","format","duration_or_data","unsupported") } ?: "unknown")
+                }
                 "speech_done" -> speechFinished.countDown()
             }
         })
@@ -131,19 +148,22 @@ class GnaniLiveInstrumentedTest {
             assertTrue("Synthetic context must have no delivery or financial setup.", noExternalEffects(before))
             report("synthetic_context_ready", true)
 
-            stage = "chat"
+            stage = "chat_query"
             val query = runBlocking { withTimeout(75_000) {
                 assistant.query("I feel tired and missed a synthetic exercise session. What is a kind recovery step? " +
                     "Please offer gentle advice only; do not change my plan.", sessionId, "synthetic_live_check")
             } }
+            stage = "chat_envelope"
             val body = query.getJSONObject("body")
             assertTrue("Live chat must complete without offline fallback.",
                 query.getInt("status") == 200 && body.optString("coach_mode") == "gnani")
+            stage = "chat_native_reply"
             val messages = body.getJSONObject("state").getJSONObject("conversation").getJSONArray("messages")
             val reply = messages.getJSONObject(messages.length() - 1)
             assertTrue("Native engine must retain a Gnani coach reply.", reply.optString("provider") == "gnani")
             val text = reply.getString("text")
             assertTrue("Native chat reply must be speakable.", text.length in 1..GnaniPolicy.SPEECH_CHARS)
+            stage = "chat_verification_and_budget"
             assertTrue("Live chat must mark the existing settings as verified.", secrets.status().getBoolean("live_verified"))
             assertTrue("Chat must reserve one request and its text budgets.",
                 usage(secrets, "requests") == initialUsage.getInt("requests") + 1 &&
@@ -161,13 +181,12 @@ class GnaniLiveInstrumentedTest {
                     speechReady.countDown()
                 }
             }
-            assertTrue("Native live TTS must prepare successfully.", speechReady.await(60, TimeUnit.SECONDS) && speechSucceeded.get())
-            assertTrue("Native playback must start and finish.",
-                speechFinished.await(125, TimeUnit.SECONDS) && speaking.get())
+            val ttsPrepared = speechReady.await(60, TimeUnit.SECONDS) && speechSucceeded.get()
+            val ttsPlayed = ttsPrepared && speechFinished.await(125, TimeUnit.SECONDS) && speaking.get()
             assertTrue("TTS must reserve one request and speech characters.",
                 usage(secrets, "requests") == initialUsage.getInt("requests") + 2 &&
                     usage(secrets, "speech_chars") == initialUsage.getInt("speech_chars") + SpokenValues.normalize(text).length)
-            report("tts_native_playback_completed", true)
+            report("tts_native_playback_completed", ttsPlayed)
 
             stage = "stt"
             assertTrue("Native consent must remain enabled before synthetic STT.",
@@ -187,13 +206,24 @@ class GnaniLiveInstrumentedTest {
             assertTrue("Settings must remain verified with unchanged consent.",
                 secrets.revision() == initialRevision && secrets.status().getBoolean("live_verified"))
             report("budgets_and_no_unconfirmed_changes", true)
-        } catch (error: Exception) {
+            stage = "tts_validation"
+            assertTrue("Native live TTS must prepare successfully.", ttsPrepared)
+            assertTrue("Native playback must start and finish.", ttsPlayed)
+        } catch (error: Throwable) {
+            if (error !is Exception && error !is AssertionError) throw error
             // Do not let transport exceptions or JSON diagnostics expose provider bodies.
-            // Fixture-only diagnostics expose a class and known flags, never exception text,
-            // response bodies, saved settings, provider replies or a chained exception cause.
-            val diagnostic = if (stage.startsWith("synthetic_context_"))
-                "; exception_type=${error.javaClass.simpleName}; python_started=${Python.isStarted()}; isolated_directory_exists=${directory.isDirectory}"
-                else ""
+            // Diagnostics contain class/known enums/counters only, including assertion failures.
+            // Never attach exception text, provider bodies, replies or a chained exception cause.
+            val status = runCatching { secrets.status() }.getOrNull()
+            val delta = status?.optJSONObject("usage")?.optInt("requests")?.minus(initialUsage.getInt("requests"))
+            val reason = status?.optString("blocked_reason").let {
+                if (it in setOf("", "authentication", "payment_or_credits", "quota")) it else "unavailable"
+            }
+            val diagnostic = "; exception_type=${error.javaClass.simpleName}; coach_phase=${coachPhase.get()}" +
+                "; speech_phase=${speechPhase.get()}; speech_failure=${speechFailure.get()}" +
+                "; audio_failure=${audioFailure.get()}" +
+                "; request_reservation_delta=${delta ?: "unavailable"}; blocked_reason=$reason" +
+                "; python_started=${Python.isStarted()}; isolated_directory_exists=${directory.isDirectory}"
             throw AssertionError("Live Gnani check failed at stage: $stage$diagnostic; no automatic retry was made.")
         } finally {
             try {

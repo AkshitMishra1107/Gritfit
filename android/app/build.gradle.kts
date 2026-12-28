@@ -1,5 +1,10 @@
 plugins { id("com.android.application"); id("org.jetbrains.kotlin.android"); id("com.chaquo.python") }
 
+// Public deployment origin only. Provider credentials must never enter an APK.
+val coachProxyUrl = providers.gradleProperty("gritfitCoachProxyUrl").orNull.orEmpty().trim().removeSuffix("/")
+require(coachProxyUrl.isEmpty() || coachProxyUrl.matches(Regex("https://[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.workers\\.dev"))) {
+    "gritfitCoachProxyUrl must be an HTTPS worker.account.workers.dev origin without a path, port or credentials."
+}
 val bundledPython = layout.buildDirectory.dir("generated/gritfit/python")
 val bundledAssets = layout.buildDirectory.dir("generated/gritfit/assets")
 val bundleGritfitPython by tasks.registering(Sync::class) {
@@ -33,8 +38,9 @@ android {
         applicationId = "in.gritfit.companion"
         minSdk = 28
         targetSdk = 35
-        versionCode = 10
-        versionName = "0.9.1"
+        versionCode = 11
+        versionName = "0.10.0"
+        buildConfigField("String", "COACH_PROXY_URL", "\"$coachProxyUrl\"")
         ndk { abiFilters += if (providers.gradleProperty("gritfitEmulator").orNull == "true") listOf("x86_64") else listOf("arm64-v8a", "armeabi-v7a") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

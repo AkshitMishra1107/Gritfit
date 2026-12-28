@@ -8,6 +8,9 @@ dist/
 .env
 .env.*
 !.env.example
+.dev.vars
+.dev.vars.*
+.wrangler/
 data/
 node_modules/
 .pytest_cache/
