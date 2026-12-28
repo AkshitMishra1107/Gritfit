@@ -37,6 +37,35 @@ function harness(overrides = {}) {
 const request = (path, token, body = chatBody()) => new Request(`https://proxy.example${path}`, {
   method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { 'X-Gritfit-Device-Token': token } : {}) }, body: JSON.stringify(body),
 });
+
+test('default fetch keeps the Worker global receiver instead of becoming a service method', async () => {
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  // Node fetch tolerates an arbitrary receiver; Workers fetch explicitly does not.
+  // Emulate that host requirement without a socket, credential or provider request.
+  globalThis.fetch = function guardedWorkerFetch(url, options) {
+    assert.equal(this, globalThis, 'Workers native fetch must retain its global receiver');
+    assert.equal(url, 'https://api.vachana.ai/v1/chat/completions');
+    assert.equal(options.method, 'POST');
+    calls++;
+    return Promise.resolve(goodChat());
+  };
+  try {
+    const service = new ProxyService({
+      env: envFixture(), storage: new MemoryStorage(),
+      now: () => Date.parse('2026-12-02T12:00:00Z'), sleepImpl: async () => {},
+      // Deliberately omit fetchImpl to test the production default.
+    });
+    const installed = await install({ service });
+    assert.equal(installed.response.status, 201);
+    const response = await service.handle(request('/v1/chat/completions', installed.device_token));
+    assert.equal(response.status, 200);
+    assert.equal(calls, 1);
+    assert.equal(JSON.parse((await response.json()).choices[0].message.content).reply, 'Take a gentle rest.');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
 async function install(h, ip = 'a'.repeat(64)) {
   const response = await h.service.handle(new Request('https://proxy.example/install', { method: 'POST' }), { enrollmentIpHash: ip });
   const body = await response.json(); return { response, ...body };

@@ -37,7 +37,11 @@ internal class GnaniPlayback(context:Context,private val event:(JSONObject)->Uni
                 .setSampleRate(data.sampleRate).setChannelMask(if(data.channels==1)AudioFormat.CHANNEL_OUT_MONO else AudioFormat.CHANNEL_OUT_STEREO).build())
                 .setTransferMode(AudioTrack.MODE_STATIC).setBufferSizeInBytes(data.samples.size).build()
             track=player;pcm=data
-            check(player.state==AudioTrack.STATE_INITIALIZED && player.write(data.samples,0,data.samples.size)==data.samples.size){"This phone could not prepare the Gnani audio."}
+            // A new MODE_STATIC track has no data yet. The first successful write
+            // transitions STATE_NO_STATIC_DATA to STATE_INITIALIZED.
+            check(player.state!=AudioTrack.STATE_UNINITIALIZED){"This phone could not initialize the Gnani audio."}
+            val written=player.write(data.samples,0,data.samples.size)
+            check(written==data.samples.size && player.state==AudioTrack.STATE_INITIALIZED){"This phone could not prepare the Gnani audio."}
             player.play()
             event(JSONObject().put("source","tts").put("provider","gnani").put("status","speaking"))
             handler.post(tick)

@@ -75,7 +75,7 @@ class GnaniLiveInstrumentedTest {
         val initial = secrets.status()
         assumeTrue("Configure Gnani and consent through its native settings first.",
             secrets.configured() && secrets.speechAvailable() &&
-                initial.optBoolean("context_consent") && initial.optBoolean("free_allocation_confirmed"))
+                initial.optBoolean("context_consent") && (secrets.managed || initial.optBoolean("free_allocation_confirmed")))
         val initialRevision = secrets.revision()
         val initialUsage = initial.getJSONObject("usage")
         val caps = initial.getJSONObject("caps")
@@ -98,6 +98,9 @@ class GnaniLiveInstrumentedTest {
         val speaking = AtomicBoolean(false)
         val speechFinished = CountDownLatch(1)
         val coachPhase = AtomicReference("not_started")
+        val coachFailureStage = AtomicReference("none")
+        val serviceError = AtomicReference("none")
+        val httpStatus = java.util.concurrent.atomic.AtomicInteger(0)
         val speechPhase = AtomicReference("not_started")
         val speechFailure = AtomicReference("none")
         val audioFailure = AtomicReference("none")
@@ -106,7 +109,12 @@ class GnaniLiveInstrumentedTest {
             if (event.optString("source") == "coach") when (event.optString("status")) {
                 "thinking" -> coachPhase.set("thinking")
                 "delta" -> coachPhase.set("provider_reply_received")
-                "error" -> coachPhase.set("error")
+                "error" -> {
+                    coachPhase.set("error")
+                    coachFailureStage.set(event.optString("failure_stage").takeIf { it in setOf("request","decode","commit") } ?: "unknown")
+                    httpStatus.set(event.optInt("http_status").coerceIn(0,599))
+                    serviceError.set(event.optString("service_error").takeIf { it in setOf("none","invalid_request","invalid_wav","unauthorized","daily_limit","proxy_busy","upstream_refused","upstream_failed","upstream_timeout","invalid_upstream_reply","request_failed","not_configured","provider_blocked","service_unavailable") } ?: "unknown")
+                }
                 "done" -> coachPhase.set("done")
             }
             if (event.optString("source") == "tts") when (event.optString("status")) {
@@ -121,6 +129,7 @@ class GnaniLiveInstrumentedTest {
             }
         })
         var stage = "synthetic_context_python_start"
+        var completed = false
         try {
             // Bootstrap Chaquopy against the real Application context. Its runtime assets and
             // extraction/cache paths belong to the app, while only workspace.bin is isolated.
@@ -209,6 +218,7 @@ class GnaniLiveInstrumentedTest {
             stage = "tts_validation"
             assertTrue("Native live TTS must prepare successfully.", ttsPrepared)
             assertTrue("Native playback must start and finish.", ttsPlayed)
+            completed = true
         } catch (error: Throwable) {
             if (error !is Exception && error !is AssertionError) throw error
             // Do not let transport exceptions or JSON diagnostics expose provider bodies.
@@ -220,6 +230,7 @@ class GnaniLiveInstrumentedTest {
                 if (it in setOf("", "authentication", "payment_or_credits", "quota")) it else "unavailable"
             }
             val diagnostic = "; exception_type=${error.javaClass.simpleName}; coach_phase=${coachPhase.get()}" +
+                "; coach_failure_stage=${coachFailureStage.get()}; http_status=${httpStatus.get()}; service_error=${serviceError.get()}" +
                 "; speech_phase=${speechPhase.get()}; speech_failure=${speechFailure.get()}" +
                 "; audio_failure=${audioFailure.get()}" +
                 "; request_reservation_delta=${delta ?: "unavailable"}; blocked_reason=$reason" +
@@ -232,7 +243,9 @@ class GnaniLiveInstrumentedTest {
                 try {
                     // Disposable-emulator lifecycle only: remove the native credential/consent,
                     // retaining all real usage reservations. This does not revoke a server key.
-                    secrets.forget()
+                    // Retain a failed test's encrypted install token for an explicit diagnostic
+                    // retry, without new enrollment or resetting any usage reservation.
+                    if(completed)secrets.forget()
                 } finally {
                     // The directory is freshly created above and contains only this test's workspace.
                     directory.listFiles()?.forEach { it.delete() }

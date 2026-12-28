@@ -15,11 +15,15 @@ def require(condition, detail):
         raise ValueError(detail)
 
 
-def verify(path):
+def verify(path, coach_origin=None):
     with ZipFile(path) as apk:
         require(apk.testzip() is None, "Damaged APK archive")
         names = set(apk.namelist())
         dex = b"".join(apk.read(name) for name in names if re.fullmatch(r"classes\d*\.dex", name))
+        if coach_origin:
+            require(re.fullmatch(r"https://[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev", coach_origin) is not None,
+                    "Invalid managed coach origin")
+            require(coach_origin.encode("ascii") in dex, "Managed coach origin is missing from phone code")
         for component in ("GnaniAssistant", "GnaniSecrets", "GnaniSettingsActivity", "GnaniRecorder", "GnaniPlayback", "ManagedCoachTransport", "NativeReadiness"):
             require(f"Lin/gritfit/companion/{component};".encode() in dex,
                     f"Missing native coach component: {component}")
@@ -67,4 +71,6 @@ def verify(path):
 if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("apk", type=Path)
-    verify(parser.parse_args().apk)
+    parser.add_argument("--coach-origin", help="Require the public managed relay origin in the APK")
+    args = parser.parse_args()
+    verify(args.apk, args.coach_origin)

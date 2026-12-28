@@ -120,12 +120,14 @@ class GnaniAssistant(private val context:Context,private val event:(JSONObject)-
                 .put("max_tokens",GnaniPolicy.OUTPUT_TOKENS).put("reasoning_effort","none").put("stream",false)
                 .put("response_format",JSONObject().put("type","json_object"))
             val bytes=request.toString().toByteArray(Charsets.UTF_8)
+            var queryStage="request"
             val completed=try {
                 require(messages.toString().length<=GnaniPolicy.INPUT_CHARS){"The coach context exceeds this phone's request limit."}
                 secrets.reserve(inputChars=messages.toString().length,outputTokens=GnaniPolicy.OUTPUT_TOKENS)
                 val call=GnaniCall();queryCall=call
                 checkTurn(token)
                 val response=post(GnaniPolicy.CHAT_PATH,"application/json",bytes,65536,call)
+                queryStage="decode"
                 checkTurn(token)
                 check(secrets.revision()==revision && configured()){"Gnani settings changed while this reply was being prepared."}
                 val responseBody=JSONObject(String(response.bytes,Charsets.UTF_8))
@@ -139,6 +141,7 @@ class GnaniAssistant(private val context:Context,private val event:(JSONObject)-
                 answer.optJSONObject("proposal")?.let { commit.put("proposal",it) }
                 checkTurn(token)
                 coachEvent("delta",tag,id,reply)
+                queryStage="commit"
                 val saved=workspace.device("/device/coach-complete",commit)
                 if(http.liveNetwork)secrets.verified()
                 saved
@@ -147,7 +150,9 @@ class GnaniAssistant(private val context:Context,private val event:(JSONObject)-
                 checkTurn(token)
                 val saved=workspace.device("/device/coach-complete",JSONObject().put("request_id",id).put("fallback",true))
                 saved.put("coach_mode","offline").put("coach_notice","Gnani could not complete this turn. The offline guided coach answered instead. "+safeNotice(e))
-                coachEvent("error",tag,id,"Gnani was unavailable; using the offline guided reply.")
+                event(JSONObject().put("source","coach").put("status","error").put("client_turn_id",tag).put("request_id",id)
+                    .put("text","Gnani was unavailable; using the offline guided reply.").put("failure_stage",queryStage)
+                    .put("http_status",(e as? GnaniFailure)?.httpStatus ?: 0).put("service_error",(e as? GnaniFailure)?.serviceError ?: "none"))
                 saved
             } finally { bytes.fill(0) }
             checkTurn(token)
@@ -166,7 +171,7 @@ class GnaniAssistant(private val context:Context,private val event:(JSONObject)-
         error is IllegalStateException && error.message?.contains("cap") == true->"Today's local cap may be reached. Check native Gnani settings."
         else->if(secrets.managed)"Check your connection and private coach settings before trying again. No automatic retry was made." else "Check your connection and the Gnani account before trying again. No automatic retry was made."
     }
-    private class GnaniFailure(message:String):Exception(message)
+    private class GnaniFailure(message:String,val httpStatus:Int=0,val serviceError:String="none"):Exception(message)
     private suspend fun post(path:String,type:String,bytes:ByteArray,maximum:Int,call:GnaniCall):GnaniHttpResponse {
         val key=secrets.credential()
         return suspendCancellableCoroutine { continuation ->
@@ -175,9 +180,12 @@ class GnaniAssistant(private val context:Context,private val event:(JSONObject)-
                 try {
                     val response=http.post(path,key,type,bytes,maximum,call)
                     if(response.status !in 200..299) {
+                        // Only relay-defined fixed enums may enter diagnostics; never echo bodies.
+                        val serviceError=if(secrets.managed)runCatching { JSONObject(String(response.bytes,Charsets.UTF_8)).optString("error") }
+                            .getOrDefault("").takeIf { it in setOf("invalid_request","invalid_wav","unauthorized","daily_limit","proxy_busy","upstream_refused","upstream_failed","upstream_timeout","invalid_upstream_reply","request_failed","not_configured","provider_blocked","service_unavailable") } ?: "none" else "none"
                         response.bytes.fill(0)
                         if(GnaniPolicy.blocks(response.status) || (secrets.managed && response.status==503))secrets.block(response.status)
-                        throw GnaniFailure(if(secrets.managed)ManagedCoachPolicy.failure(response.status) else when(response.status){401,403->"Gnani rejected the credential. Reconnect explicitly in native settings.";402->"Gnani reported a credit or payment limit. Gnani has been disabled.";429->"Gnani reported a quota limit. Gnani has been disabled until an explicit reconnect.";in 300..399->"Gnani redirected the request. The redirect was refused.";else->"Gnani could not finish the request. No automatic retry was made."})
+                        throw GnaniFailure(if(secrets.managed)ManagedCoachPolicy.failure(response.status) else when(response.status){401,403->"Gnani rejected the credential. Reconnect explicitly in native settings.";402->"Gnani reported a credit or payment limit. Gnani has been disabled.";429->"Gnani reported a quota limit. Gnani has been disabled until an explicit reconnect.";in 300..399->"Gnani redirected the request. The redirect was refused.";else->"Gnani could not finish the request. No automatic retry was made."},response.status,serviceError)
                     }
                     if(continuation.isActive)continuation.resume(response) else response.bytes.fill(0)
                 } catch(e:Exception) { if(continuation.isActive)continuation.resumeWithException(e) }

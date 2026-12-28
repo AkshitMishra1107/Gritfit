@@ -165,7 +165,8 @@ async function stt(request) {
 export class ProxyService {
   constructor({ env, storage, fetchImpl = fetch, now = () => Date.now(), tokenGenerator = randomToken,
     sleepImpl = ms => new Promise(resolve => setTimeout(resolve, ms)), timeoutMs = LIMITS.dispatch.timeoutMs }) {
-    this.env = env; this.storage = storage; this.fetchImpl = fetchImpl; this.now = now;
+    // Workers requires the global receiver for native fetch; Node does not enforce it.
+    this.env = env; this.storage = storage; this.fetchImpl = fetchImpl.bind(globalThis); this.now = now;
     this.tokenGenerator = tokenGenerator; this.timeoutMs = timeoutMs; this.sleepImpl = sleepImpl;
     const key = env.GNANI_API_KEY;
     this.ready = typeof key === 'string' && key.length >= 8 && key.length <= 2000 && !/[\x00-\x1f\x7f-\x9f]/.test(key) &&

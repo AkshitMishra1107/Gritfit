@@ -76,13 +76,13 @@ class GnaniSecrets(context:Context,private val managedOrigin:String=BuildConfig.
     }
     fun saveManaged(enabled:Boolean,contextConsent:Boolean,sttConsent:Boolean,dailyRequests:Int)=synchronized(lock) {
         check(managed)
-        require(dailyRequests in 1..GnaniPolicy.DEFAULT_DAILY_REQUESTS){"Choose between 1 and 60 requests per day."}
+        require(dailyRequests in 1..ManagedCoachPolicy.DAILY_REQUESTS){"Choose between 1 and 10 requests per day."}
         val effectiveEnabled=enabled && contextConsent
         if(effectiveEnabled)check(deviceToken().isNotBlank() && prefs.getString("blocked","").isNullOrBlank()){"Activate or explicitly reconnect the private coach first."}
         check(prefs.edit().putString("credential_mode","managed").putBoolean("enabled",effectiveEnabled).putBoolean("context_consent",contextConsent).putBoolean("stt_consent",sttConsent)
             .putInt("daily_requests",dailyRequests).putLong("revision",revision()+1).commit()){"Coach settings could not be saved."}
     }
-    private fun dailyRequests()=prefs.getInt("daily_requests",GnaniPolicy.DEFAULT_DAILY_REQUESTS).coerceIn(1,if(managed)GnaniPolicy.DEFAULT_DAILY_REQUESTS else GnaniPolicy.MAX_DAILY_REQUESTS)
+    private fun dailyRequests()=prefs.getInt("daily_requests",if(managed)ManagedCoachPolicy.DAILY_REQUESTS else GnaniPolicy.DEFAULT_DAILY_REQUESTS).coerceIn(1,if(managed)ManagedCoachPolicy.DAILY_REQUESTS else GnaniPolicy.MAX_DAILY_REQUESTS)
     private fun rollDay() {
         val today=LocalDate.now(ZoneOffset.UTC).toString()
         if(GnaniPolicy.dayMayReset(prefs.getString("day","").orEmpty(),today)) {

@@ -17,7 +17,7 @@ internal object ManagedCoachActivation {
         val density=activity.resources.displayMetrics.density
         val layout=LinearLayout(activity).apply { orientation=LinearLayout.VERTICAL;setPadding((24*density).toInt(),0,(24*density).toInt(),0) }
         layout.addView(TextView(activity).apply {
-            text="Activate shares your questions and relevant plan context through Gritfit's Cloudflare relay with Gnani for contextual AI. Spoken replies also share reply text. Photos, phone/UPI details, SMS bodies and your saved private motivation are excluded.\n\nNo signup, API key or card is needed. The service uses a finite shared free Gnani allowance, with up to 60 requests per phone each day and additional shared limits. It may pause when limits or free allocation run out. There is no paid fallback. Offline coaching remains available."
+            text="Activate shares your questions and relevant plan context through Gritfit's Cloudflare relay with Gnani for contextual AI. Spoken replies also share reply text. Photos, phone/UPI details, SMS bodies and your saved private motivation are excluded.\n\nNo signup, API key or card is needed. The service uses a finite shared free Gnani allowance, with up to 10 requests per phone each day and additional shared limits. It may pause when limits or free allocation run out. There is no paid fallback. Offline coaching remains available."
             textSize=16f
         })
         val stt=CheckBox(activity).apply {

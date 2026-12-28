@@ -60,8 +60,8 @@ class GnaniSettingsActivity:ComponentActivity() {
         val enable=check("Enable contextual cloud coaching",state.optBoolean("configured"))
         val context=check("Share my questions and relevant plan context through Gritfit's relay with Gnani.",state.optBoolean("context_consent"))
         val stt=check("Allow cloud tap-to-talk: share a recording of up to 25 seconds through the relay with Gnani. Temporary audio is deleted from this phone after use.",state.optBoolean("cloud_stt_enabled"))
-        text("Daily request cap (1–60, shared by chat, speech and transcription; a spoken turn can use three requests)")
-        val cap=EditText(this).apply { inputType=InputType.TYPE_CLASS_NUMBER;setText(state.getJSONObject("caps").optInt("daily_requests",60).toString());layout.addView(this) }
+        text("Daily request cap (1–10, shared by chat, speech and transcription; a spoken turn can use three requests)")
+        val cap=EditText(this).apply { inputType=InputType.TYPE_CLASS_NUMBER;setText(state.getJSONObject("caps").optInt("daily_requests",ManagedCoachPolicy.DAILY_REQUESTS).toString());layout.addView(this) }
         val usage=state.getJSONObject("usage")
         text("Reserved today: ${usage.optInt("requests")} requests; ${usage.optInt("input_chars")} input characters; ${usage.optInt("output_tokens_reserved")} output tokens; ${usage.optInt("speech_chars")} speech characters; ${usage.optInt("stt_seconds")} recording seconds.")
         text("Local reservations include failed and cancelled requests. The service also enforces per-phone and shared limits before contacting Gnani. These counters do not measure remaining provider credits. Removing activation, reset or import keeps today's local reservations.",14f)

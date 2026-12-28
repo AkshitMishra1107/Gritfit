@@ -6,6 +6,7 @@ import java.net.URL
 
 /** A public build-time origin, never a URL or credential supplied by WebView. */
 object ManagedCoachPolicy {
+    const val DAILY_REQUESTS=10
     fun origin(value:String):String {
         val uri=runCatching { URI(value) }.getOrElse { throw IllegalArgumentException("Invalid coach service origin.") }
         require(uri.scheme=="https" && uri.rawUserInfo==null && uri.port == -1 && uri.rawQuery==null && uri.rawFragment==null &&

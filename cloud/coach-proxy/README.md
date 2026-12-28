@@ -1,6 +1,6 @@
-# Gritfit managed coach proxy — undeployed prototype
+# Gritfit managed coach proxy
 
-This directory contains a dependency-free ESM Cloudflare Worker and a SQLite-backed Durable Object. It is **not deployed or live-verified**, and does not make an APK install sufficient until an owner deploys it and the native client is configured for its stable HTTPS URL. Tests use only mock upstream responses; no Gnani account was contacted. No production-readiness claim is made.
+This directory contains a dependency-free ESM Cloudflare Worker and a SQLite-backed Durable Object. The owner's instance is deployed at `https://gritfit-coach-proxy.akshitmishra117.workers.dev`. Private dashboard setup is complete: both encrypted secrets are installed and the free allocation was reviewed before activation. Its health endpoint reports `configured:true` and no block. A bounded Android 9 managed test passed real contextual chat, native speech playback and synthetic speech transcription. The Node test suite uses mocked upstream responses. See `docs/planning/iteration-014-managed-release.md` for the distinct test, package and remaining handset-acceptance receipts; health alone is not provider verification.
 
 The Gnani credential belongs in the Worker's encrypted secret binding `GNANI_API_KEY`. It never belongs in the APK, JavaScript bundle, client configuration, token response, command argument, repository, or a credential-transfer file. `FREE_ALLOCATION_CONFIRMED` defaults to `false`; missing secrets or unconfirmed allocation stop all enrollment and forwarding.
 
@@ -65,7 +65,7 @@ Enrollment is strictly limited to **two tokens per network IP per UTC day**, **t
 
 This is not verified human identity, device attestation, or strong abuse prevention. NAT can make unrelated people share the same two-enrollment allowance. Reinstallation and different networks can create new identities. An attacker can exhaust the ten daily enrollments or the global provider allowance and deny legitimate users service. Token theft permits use until expiry within that token's caps. Global budgets limit provider exposure even when device identities are replaced; they do not guarantee availability or prove the provider's remaining free balance. A paid plan, billing upgrade, card, top-up, or alternate paid provider must never be enabled as an automatic fallback.
 
-## Owner setup — not performed
+## Owner setup and future redeployments
 
 1. Sign into/create the owner's Cloudflare account and keep **Workers Free** selected. Cloudflare advertises Workers access without a credit card. Use a free `workers.dev` hostname; no purchased domain is needed. Do not add paid storage, a paid Worker plan, billing, or automatic upgrades.
 2. Review and deploy this directory's Worker and SQLite Durable Object migration in that account. The bindings and migration are in `wrangler.jsonc`. The generated Worker URL must be stable and publicly reachable over HTTPS before compiling it into the native managed-coach build.
