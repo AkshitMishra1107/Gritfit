@@ -31,7 +31,7 @@ The free Worker is deployed at `https://gritfit-coach-proxy.akshitmishra117.work
 
 `GNANI_API_KEY` is not yet installed. The correct Gnani account is `akshitmishra117@gmail.com`; its prepared key form requests STT/TTS/LLM. The final credential-creation step needs the owner's browser takeover. The one-time value must move privately from that page into the already authorized Cloudflare secret, never into chat, command arguments, source or the APK.
 
-`FREE_ALLOCATION_CONFIRMED` remains false. Verify current free credits and billing state before enabling live forwarding. Free credits are finite. No card, paid upgrade or paid fallback is authorized.
+`FREE_ALLOCATION_CONFIRMED` remains false until the provider secret is installed. A fresh read of this account's Billing page showed **4,998 credits left**, **₹0 from purchases**, and **no billing history**. No Add Credits or purchase action was taken. This establishes the currently available free allocation; credits are finite. No card, paid upgrade or paid fallback is authorized.
 
 ## Remaining release gates
 
