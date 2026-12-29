@@ -6,7 +6,7 @@ Gritfit is a recovery-first fitness commitment app. It helps someone set a routi
 
 - [Planning and requirements index](docs/planning/README.md): original scope, reviewed suggestions and later confirmed decisions, kept as separate iterations.
 - [Feature status](docs/planning/iteration-010-feature-status.md) and [current release evidence](docs/planning/iteration-014-managed-release.md): implemented paths, test results and remaining phone acceptance.
-- [Git checkpoints](docs/CHECKPOINTS.md) maps the milestones from the original concept to the signed Android app. [View all 55 commits from the Android 0.10.0 merge](https://github.com/AkshitMishra1107/Gritfit/pull/1/commits).
+- [Git checkpoints](docs/CHECKPOINTS.md): the progression from the initial concept to the standalone Android app. Commits are preserved without squashing.
 - [Original concept](docs/ORIGINAL_CONCEPT.md): the early Cult.fit presentation, retained for context. No live Cult.fit partnership or integration is claimed.
 
 ## Start with the Android app
