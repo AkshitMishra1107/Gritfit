@@ -222,6 +222,24 @@
     const rows=(S().migration||{}).ledger_history||[];
     return rows.length?'<section class="g8-restored-history"><h2>Restored ledger history</h2><p class="g8-help">Historical records only. These do not restart payment or message authority. External payments remain self-reported.</p>'+rows.map(row=>'<div class="g8-list-row"><span>'+E(row.type==="payment"?"Reported external payment":"Recorded extra miss")+'<small>'+E(row.period||"")+' · '+E(row.status||"Imported")+'</small></span><strong>'+money(row.amount_rupees)+'</strong></div>').join("")+'</section>':"";
   }
+  function activityLegend(maximum) {
+    const entry = (level, label) => '<span class="g8-legend-cell level'+level+'" aria-hidden="true"></span>'+label;
+    const zero = entry(0, "0");
+    if (maximum <= 5) {
+      return [zero, ...Array.from({length: maximum}, (_, index) => {
+        const count = index + 1;
+        return entry(graphLevel(count, maximum), count);
+      })].join(" ");
+    }
+
+    const bands = Array.from({length: 5}, (_, index) => {
+      const first = Math.floor(index * maximum / 5) + 1;
+      const last = Math.floor((index + 1) * maximum / 5);
+      return entry(index + 1, first === last ? first : first + "–" + last);
+    });
+    return [zero, ...bands].join(" ");
+  }
+
   function monthButton(action, symbol, direction) {
     const label = (direction < 0 ? "Previous month" : "Next month") + ", " +
       new Date(month.getFullYear(), month.getMonth() + direction, 1)
@@ -259,7 +277,7 @@
       cells+='<button class="g8-day level'+graphLevel(done,maximum,binary)+(k===todayKey?" now":"")+(k===day?" chosen":"")+(k>todayKey?" future":"")+'" data-act="day-detail" data-id="'+k+'" aria-label="'+E(dateText(k)+", "+done+(binary?" verified pledged completions":" completed")+(missed?", missed session":"")+(rest?", protected rest":"")+(uncertain?", unverified":""))+'"><span>'+d+'</span><span class="g8-day-markers">'+(missed?'<i class="miss"></i>':"")+(rest?'<i class="rest"></i>':"")+(uncertain?'<i class="uncertain"></i>':"")+'</span></button>';
     }
     const filterName=binary?"Pledged activity":(routine(filter)||{}).name||"All activity";
-    const values=maximum<=5?Array.from({length:maximum+1},(_,i)=>i):[0,...Array.from({length:5},(_,i)=>Math.ceil((i+1)*maximum/5))],legend=binary?'<span class="g8-legend-cell level0"></span>No verified completion <span class="g8-legend-cell level5"></span>Verified completion':values.map(value=>'<span class="g8-legend-cell level'+graphLevel(value,maximum)+'"></span>'+value).join(" ");
+    const legend=binary?'<span class="g8-legend-cell level0" aria-hidden="true"></span>No verified completion <span class="g8-legend-cell level5" aria-hidden="true"></span>Verified completion':activityLegend(maximum);
     return '<div class="g8-month-head">'+monthButton("month-prev","‹",-1)+'<strong>'+month.toLocaleDateString("en-GB",{month:"long",year:"numeric"})+'</strong>'+monthButton("month-next","›",1)+'</div><p class="g8-help g8-grid-scope">'+E(filterName)+(binary?' · any verified pledged completion colours the day':' · colour shows completed activities; month maximum '+maximum)+'</p><div class="g8-grid-scroll"><div class="g8-month">'+cells+'</div></div><div class="g8-legend">'+legend+'</div>';
   }
   function sessionCard(s,small,main=false) {
