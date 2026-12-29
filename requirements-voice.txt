@@ -1,0 +1,6 @@
+# OPTIONAL: install into a separate Python 3.11 environment, not .venv.
+# Downloads open-source packages/models; no paid API or cloud inference.
+# API references: https://github.com/resemble-ai/chatterbox/blob/master/example_tts.py
+# https://github.com/SYSTRAN/faster-whisper
+chatterbox-tts==0.1.6
+faster-whisper>=1.1,<2

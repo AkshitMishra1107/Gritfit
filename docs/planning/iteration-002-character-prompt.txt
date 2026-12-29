@@ -1,0 +1,7 @@
+Mode: built-in image generation; preview concept board, not a runtime app API.
+Use case: stylized-concept.
+Create one landscape character-design comparison board for Gritfit, a supportive exercise commitment and recovery app. Three original full-body mascot concepts at equal visual scale with generous separation on a very light grey/off-white studio background, matte handcrafted soft 3D toy styling, subtle tactile texture, polished clean silhouettes and soft grounded shadows. Friendly expressive faces, adult-friendly and approachable, never aggressive, hyper-muscular or infantilising. Coral/burnt-orange and charcoal fitness accessories, restrained palette.
+Left: Bumi, a calm tan capybara training companion, small burnt-orange headband and a towel, relaxed confident posture.
+Centre: Pip, a rounded mandarin-orange fruit training companion with a small green leaf and charcoal wristbands, holding two modest dumbbells, cheerful energetic posture.
+Right: Nori, a soft mint-green sprout companion with a small leafy tuft, carrying a rolled exercise mat, gentle encouraging expression.
+Under each character render only its name exactly: Bumi, Pip, Nori, in clean dark sans-serif type. No other text, logos, watermarks, UI panels or copied reference characters. The three must feel like credible alternatives for the same brand. Reference examples guide only the general cute fitness-mascot category. This is one comparison-board asset, not final production character artwork.

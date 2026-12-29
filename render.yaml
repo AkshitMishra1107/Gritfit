@@ -1,0 +1,17 @@
+# Free demonstration service. SQLite is ephemeral on Render's free plan.
+services:
+  - type: web
+    name: gritfit-demo
+    runtime: python
+    plan: free
+    branch: build/free-local-app
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn backend.app:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: GRITFIT_ENABLE_EXTERNAL
+        value: "false"
+      - key: GRITFIT_DB
+        value: /tmp/gritfit.sqlite

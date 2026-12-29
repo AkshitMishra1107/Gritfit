@@ -1,0 +1,12 @@
+.env
+.env.*
+.venv/
+data/
+android/
+tests/
+docs/
+.superpowers/
+node_modules/
+__pycache__/
+*.sqlite*
+*.log

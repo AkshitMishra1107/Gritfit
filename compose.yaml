@@ -1,0 +1,12 @@
+services:
+  gritfit:
+    build: .
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - gritfit-data:/app/data
+    environment:
+      GRITFIT_ENABLE_EXTERNAL: "false"
+    restart: unless-stopped
+volumes:
+  gritfit-data:
