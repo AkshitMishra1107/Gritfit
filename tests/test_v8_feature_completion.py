@@ -57,6 +57,17 @@ class FeatureCompletion(unittest.TestCase):
             'minutes': 27, 'coverage_complete': complete, 'application': 'private-app-must-not-store'}
         return rid, sid, payload
 
+    def test_clock_format_round_trips_without_changing_session_times(self):
+        routine_id = self.routine()
+        session = self.session(routine_id)
+        self.assertEqual('12h', self.s['preferences']['clock_format'])
+        self.ok('/v8/settings', {'clock_format': '24h'})
+        self.assertEqual(400, self.call('/v8/settings', {'clock_format': 'invalid'})['status'])
+        self.assertEqual('24h', self.refresh()['preferences']['clock_format'])
+        self.assertEqual(session['opens_at'], self.session(routine_id)['opens_at'])
+        self.ok('/v8/import', {'backup': self.ok('/v8/export')})
+        self.assertEqual('24h', self.s['preferences']['clock_format'])
+
     def test_usage_is_consent_exact_window_complete_local_metadata_only(self):
         _, sid, payload = self.usage_fixture()
         self.assertEqual(400, self.call('/device/usage', payload, native=True)['status'])
