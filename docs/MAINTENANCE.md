@@ -27,3 +27,5 @@ The 18 measured cleanup targets contained **5,973 files / 1,842,000,090 logical 
 - Local verification receipts referenced by the release record.
 
 After cleanup both current APK paths still have SHA-256 `6370becda222e525ce3d65d0261bdc8ab445630e5701e405c432d6fb3c592731`. Future builds regenerate the removed outputs using the documented build instructions. GitHub Actions results should be checked on the actual latest commit; local release receipts do not imply a new remote run has passed.
+
+The first newly published CI run passed app tests and Android assembly/JVM checks, then exposed a stale instrumentation fixture expecting the former 60-request managed cap. The application and relay already enforce ten. The fixture now expects ten, saves a valid ten-request cap and verifies that eleven is rejected without changing activation/consent. This changes tests only; the signed APK and its hash remain unchanged. Fresh remote CI verifies the correction without recreating the cleaned local build directories.

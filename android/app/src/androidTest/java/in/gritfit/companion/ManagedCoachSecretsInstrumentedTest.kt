@@ -30,9 +30,11 @@ class ManagedCoachSecretsInstrumentedTest {
             assertFalse(managed.status().optBoolean("key_present"))
             assertFalse(managed.status().optBoolean("free_allocation_confirmed"))
             assertFalse(managed.status().optBoolean("live_verified"))
-            assertEquals(60,managed.status().getJSONObject("caps").getInt("daily_requests"))
+            assertEquals(10,managed.status().getJSONObject("caps").getInt("daily_requests"))
+            assertThrows(IllegalArgumentException::class.java) { managed.saveManaged(true,true,true,11) }
+            assertTrue("An invalid cap must not change activation or consent.",managed.configured())
             managed.reserve(inputChars=100,outputTokens=384)
-            managed.saveManaged(true,false,false,60)
+            managed.saveManaged(true,false,false,10)
             assertFalse(managed.enabled());assertFalse(managed.configured())
             assertFalse(managed.status().getBoolean("context_consent"))
             managed.activate(token,System.currentTimeMillis()+60000,true,managed.revision())
