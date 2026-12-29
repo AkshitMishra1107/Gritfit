@@ -188,12 +188,25 @@
   function dateCurve(distance){return Math.max(-8,30-Math.abs(distance)*10);}
   function dateDragTransform(index,dx,step){return "translate("+dx.toFixed(2)+"px,"+dateCurve(index-3+dx/step).toFixed(2)+"px)";}
   function daySessions(k) { return sessions().filter(s=>sd(s)===k && s.state!=="cancelled"); }
+  const activityFilters = {today: "all", progress: "all"};
+
+  function activityFilter() {
+    const selected = activityFilters[tab];
+    return selected === "pledged" || routine(selected) ? selected : "all";
+  }
+
+  function activityFilterButton(label, value) {
+    const selected = activityFilter() === value;
+    return '<button type="button" class="g8-button'+(selected?' selected':'')+
+      '" '+attr("filter", value)+' aria-pressed="'+selected+'">'+label+'</button>';
+  }
+
   function progressSessions(list) {
-    const filter=monthGrid.filter||"all";
+    const filter=activityFilter();
     return list.filter(s=>filter==="all" || (filter==="pledged"?s.mode==="pledged":s.routine_id===filter));
   }
   function verifiedPledged(s){return s.mode==="pledged"&&s.state==="completed"&&["photo_context","friend_confirmed"].includes(s.completion_source);}
-  function graphCount(list){return list.filter(s=>monthGrid.filter==="pledged"?verifiedPledged(s):s.state==="completed").length;}
+  function graphCount(list){return list.filter(s=>activityFilter()==="pledged"?verifiedPledged(s):s.state==="completed").length;}
   function graphLevel(count,max,binary=false){return count?binary?5:Math.max(1,Math.ceil(count/Math.max(1,max)*5)):0;}
   function monthSessions() {
     const prefix=key(new Date(month.getFullYear(),month.getMonth(),1)).slice(0,7);
@@ -219,7 +232,8 @@
 
   function monthGrid() {
     const yy=month.getFullYear(),mm=month.getMonth(),offset=(new Date(yy,mm,1).getDay()+6)%7,count=new Date(yy,mm+1,0).getDate();
-    const binary=monthGrid.filter==="pledged",maximum=Math.max(0,...Array.from({length:count},(_,i)=>graphCount(progressSessions(daySessions(key(new Date(yy,mm,i+1)))))));
+    const filter=activityFilter();
+    const binary=filter==="pledged",maximum=Math.max(0,...Array.from({length:count},(_,i)=>graphCount(progressSessions(daySessions(key(new Date(yy,mm,i+1)))))));
     let cells=days.map(d=>'<span class="g8-weekday" aria-hidden="true">'+d.slice(0,1)+'</span>').join("");
     for(let i=0;i<offset;i++)cells+='<span></span>';
     for(let d=1;d<=count;d++){
@@ -227,7 +241,7 @@
       const missed=list.some(s=>["missed","skipped"].includes(s.state)),rest=list.some(s=>s.state==="rest"),uncertain=list.some(s=>s.state==="unverified");
       cells+='<button class="g8-day level'+graphLevel(done,maximum,binary)+(k===key(new Date())?" now":"")+(k===day?" chosen":"")+(k>key(new Date())?" future":"")+'" data-act="day-detail" data-id="'+k+'" aria-label="'+E(dateText(k)+", "+done+(binary?" verified pledged completions":" completed")+(missed?", missed session":"")+(rest?", protected rest":"")+(uncertain?", unverified":""))+'"><span>'+d+'</span><span class="g8-day-markers">'+(missed?'<i class="miss"></i>':"")+(rest?'<i class="rest"></i>':"")+(uncertain?'<i class="uncertain"></i>':"")+'</span></button>';
     }
-    const filterName=monthGrid.filter==="pledged"?"Pledged activity":(routine(monthGrid.filter)||{}).name||"All activity";
+    const filterName=binary?"Pledged activity":(routine(filter)||{}).name||"All activity";
     const values=maximum<=5?Array.from({length:maximum+1},(_,i)=>i):[0,...Array.from({length:5},(_,i)=>Math.ceil((i+1)*maximum/5))],legend=binary?'<span class="g8-legend-cell level0"></span>No verified completion <span class="g8-legend-cell level5"></span>Verified completion':values.map(value=>'<span class="g8-legend-cell level'+graphLevel(value,maximum)+'"></span>'+value).join(" ");
     return '<div class="g8-month-head">'+monthButton("month-prev","‹",-1)+'<strong>'+month.toLocaleDateString("en-GB",{month:"long",year:"numeric"})+'</strong>'+monthButton("month-next","›",1)+'</div><p class="g8-help g8-grid-scope">'+E(filterName)+(binary?' · any verified pledged completion colours the day':' · colour shows completed activities; month maximum '+maximum)+'</p><div class="g8-grid-scroll"><div class="g8-month">'+cells+'</div></div><div class="g8-legend">'+legend+'</div>';
   }
@@ -248,11 +262,11 @@
     const upcoming=day===key(new Date())&&!active?sessions().filter(s=>sd(s)>day&&s.state==="scheduled").sort((a,b)=>String(a.opens_at).localeCompare(b.opens_at))[0]:null;
     const primary=active||upcoming||list[0],other=list.filter(s=>s!==primary&&!(routine(s.routine_id)||{}).flexible),mainPersonal=!primary?(personal.find(r=>!list.some(s=>s.routine_id===r.id&&s.state==="completed"))||personal[0]):null;
     const personalRows=personal.map(r=>personalActivityRow(r,list,mainPersonal)).join("");
-    return dateStrip()+'<div class="g8-section-head"><h2>Today’s plan</h2></div>'+(upcoming?'<p class="g8-up-next">Up next · '+E(dateText(sd(upcoming)))+'</p>':"")+(primary?sessionCard(primary,false,true):'<section class="g8-day-off"><h2>'+((S().rest||{}).active?"Room to rest.":"A little breathing room.")+'</h2><p>No scheduled session on this day.</p>'+(!mainPersonal?button("Plan my next activity","nav","plan","primary"):link("Review my plan","nav","plan"))+'</section>')+(other.length?'<div class="g8-section-head"><h3>Also in your plan</h3></div>'+other.map(s=>'<button class="g8-list-row" data-act="session" data-id="'+E(s.id)+'"><span><strong>'+E(s.name||(routine(s.routine_id)||{}).name)+'</strong><small>'+tm(s.opens_at,(routine(s.routine_id)||{}).timezone)+' · '+E(labels[s.state]||s.state)+'</small></span>'+icon("arrow")+'</button>').join(""):"")+companionCard(primary)+planCheckins()+(pending.length?'<button class="g8-attention" data-act="messages">'+icon("arrow")+'<span>Review a pending friend message<small>Correct a mistake before it is sent.</small></span></button>':"")+(personal.length?'<div class="g8-section-head"><h3>At your own pace</h3><span>Personal</span></div>'+personalRows:"")+'<div class="g8-section-head"><h3>Days you showed up</h3>'+link("See progress","nav","progress")+'</div><div class="g8-segments">'+button("All activity","filter","all",monthGrid.filter!=="pledged"?"selected":"")+button("Pledged","filter","pledged",monthGrid.filter==="pledged"?"selected":"")+'</div>'+monthGrid()+'<button class="g8-review-link" data-act="weekly"><strong>A week to learn from</strong><span>Commitments, comebacks and one useful next step '+icon("arrow")+'</span></button>';
+    return dateStrip()+'<div class="g8-section-head"><h2>Today’s plan</h2></div>'+(upcoming?'<p class="g8-up-next">Up next · '+E(dateText(sd(upcoming)))+'</p>':"")+(primary?sessionCard(primary,false,true):'<section class="g8-day-off"><h2>'+((S().rest||{}).active?"Room to rest.":"A little breathing room.")+'</h2><p>No scheduled session on this day.</p>'+(!mainPersonal?button("Plan my next activity","nav","plan","primary"):link("Review my plan","nav","plan"))+'</section>')+(other.length?'<div class="g8-section-head"><h3>Also in your plan</h3></div>'+other.map(s=>'<button class="g8-list-row" data-act="session" data-id="'+E(s.id)+'"><span><strong>'+E(s.name||(routine(s.routine_id)||{}).name)+'</strong><small>'+tm(s.opens_at,(routine(s.routine_id)||{}).timezone)+' · '+E(labels[s.state]||s.state)+'</small></span>'+icon("arrow")+'</button>').join(""):"")+companionCard(primary)+planCheckins()+(pending.length?'<button class="g8-attention" data-act="messages">'+icon("arrow")+'<span>Review a pending friend message<small>Correct a mistake before it is sent.</small></span></button>':"")+(personal.length?'<div class="g8-section-head"><h3>At your own pace</h3><span>Personal</span></div>'+personalRows:"")+'<div class="g8-section-head"><h3>Days you showed up</h3>'+link("See progress","nav","progress")+'</div><div class="g8-segments">'+activityFilterButton("All activity","all")+activityFilterButton("Pledged","pledged")+'</div>'+monthGrid()+'<button class="g8-review-link" data-act="weekly"><strong>A week to learn from</strong><span>Commitments, comebacks and one useful next step '+icon("arrow")+'</span></button>';
   }
   function plan() { return '<div class="g8-page-heading"><h1>My plan</h1><p>Make it fit your actual week.</p></div><div class="g8-section-head"><h2>Your routines</h2>'+link("Add activity","routine")+'</div>'+routines().filter(r=>!r.archived).map(r=>'<article class="g8-routine"><div class="g8-row"><span class="g8-badge">'+(r.mode==="pledged"?(pledgeActive(r)?"Pledged":"Pledge pending"):"Personal")+(r.flexible?" · Flexible":"")+'</span>'+link("Edit activity","routine",r.id)+'</div><h2>'+E(r.name)+'</h2><p>'+E(r.goal||"")+'</p>'+(r.slots||[]).map(sl=>'<div class="g8-slot"><strong>'+days[sl.day]+'</strong><span>'+E(wallTime(sl.start))+'–'+E(wallTime(sl.end))+'</span></div>').join("")+(!r.flexible?button("Edit schedule","schedule",r.id,"outline"):"")+(r.reason?'<blockquote>“'+E(r.reason)+'”</blockquote>':"")+'<div class="g8-row">'+link("Protected rest","rest",r.id)+link("Archive","archive",r.id)+'</div></article>').join("")+'<div class="g8-section-head"><h2>Friend agreements</h2>'+link("Add pledge","agreement")+'</div>'+(agreements().length?agreements().map(g=>'<button class="g8-list-row" data-act="agreement" data-id="'+E(g.id)+'"><span><strong>'+E(g.name)+'</strong><small>'+money(g.amount_rupees)+' per extra miss · '+E(g.recipient_status||g.status)+'</small></span>'+icon("arrow")+'</button>').join(""):'<p class="g8-help">A pledge is optional. Your routines work without it.</p>')+restoredAgreementHistory(); }
   function progress() {
-    const list=monthSessions(),done=list.filter(s=>s.state==="completed"),personal=done.filter(s=>s.mode==="personal"),pledged=done.filter(s=>s.mode==="pledged"),filter=monthGrid.filter||"all";
+    const list=monthSessions(),done=list.filter(s=>s.state==="completed"),personal=done.filter(s=>s.mode==="personal"),pledged=done.filter(s=>s.mode==="pledged"),filter=activityFilter();
     return '<div class="g8-page-heading"><h1>Progress</h1><p>Every day has its own story.</p></div><label>Show activity<select id="g8-progress-filter" name="progress_filter"><option value="all" '+(filter==="all"?"selected":"")+'>All activity</option><option value="pledged" '+(filter==="pledged"?"selected":"")+'>Pledged activity</option>'+routines().map(r=>'<option value="'+E(r.id)+'" '+(filter===r.id?"selected":"")+'>'+E(r.name)+(r.archived?' · archived':'')+'</option>').join("")+'</select></label>'+monthGrid()+'<p class="g8-help">Counts and day details follow this month and activity choice. A personal walk and a missed gym session stay separate.</p><div class="g8-totals"><div><strong>'+pledged.length+'</strong><span>Pledged completed this month</span></div><div><strong>'+personal.length+'</strong><span>Personal logged this month</span></div></div>'+button("Review this week","weekly",null,"outline")+'<div class="g8-section-head"><h2>Sessions this month</h2></div>'+(list.filter(s=>sd(s)<=key(new Date())).slice().sort((a,b)=>String(b.opens_at).localeCompare(a.opens_at)).map(s=>'<button class="g8-list-row" data-act="session" data-id="'+E(s.id)+'"><span><strong>'+E(s.name||(routine(s.routine_id)||{}).name)+'</strong><small>'+E(sd(s))+' · '+E(labels[s.state]||s.state)+'</small></span>'+icon("arrow")+'</button>').join("")||'<p>No sessions recorded for this month and activity.</p>')+restoredLedgerHistory()+link("View friend messages","messages"); }
   function you() {
     const is24Hour = P().clock_format === "24h";
@@ -515,7 +529,7 @@
   function notificationRoute() {const raw=location.hash.slice(1),parts=raw.split("?"),params=new URLSearchParams(parts[1]||"");if(["today","plan","progress","you"].includes(parts[0]))tab=parts[0];const id=params.get("session"),action=params.get("action");if(!id||!session(id))return;context=id;render();if(action==="move")scheduleForm(session(id).routine_id,id);else if(action==="unwell")restForm(session(id).routine_id);else if(parts[0]==="coach")coach(id,true);else detail(session(id));}
   function confirmPanel(title,text,callback){const saved=activeDraft?{node:$("#g8-layer").firstElementChild,draft:activeDraft,focus:document.activeElement}:null;open(title,'<p class="g8-confirm-copy">'+E(text)+'</p><button class="g8-button primary" data-act="confirm-callback">Confirm</button>'+button("Go back",saved?"continue-edit":"close",null,"outline"));returnSheet=saved;confirmPanel.callback=callback;}
   let dateTouch=null,dateFrame=0,dateSettleTimer=0,suppressDateTapUntil=0;
-  app.addEventListener("change",e=>{if(e.target.name==="first_coach_checkins"){const control=e.target;control.disabled=true;api("/v8/settings",{coach_checkins_enabled:control.checked}).catch(error=>{control.checked=P().coach_checkins_enabled!==false;notice(error.message,true);}).finally(()=>control.disabled=false);}if(e.target.name==="progress_filter"){monthGrid.filter=e.target.value;render();$("#g8-progress-filter").focus();}if(e.target.name==="scope"&&e.target.closest("#g8-schedule"))scheduleVisibility(e.target.form);if(["activity","mode","verification","flexible"].includes(e.target.name)&&e.target.closest("#g8-routine"))routineVisibility(e.target.form);if(e.target.name==="notification_mode"&&e.target.closest("#g8-agreement"))agreementVisibility(e.target.form);});
+  app.addEventListener("change",e=>{if(e.target.name==="first_coach_checkins"){const control=e.target;control.disabled=true;api("/v8/settings",{coach_checkins_enabled:control.checked}).catch(error=>{control.checked=P().coach_checkins_enabled!==false;notice(error.message,true);}).finally(()=>control.disabled=false);}if(e.target.name==="progress_filter"){activityFilters.progress=e.target.value;render();$("#g8-progress-filter").focus();}if(e.target.name==="scope"&&e.target.closest("#g8-schedule"))scheduleVisibility(e.target.form);if(["activity","mode","verification","flexible"].includes(e.target.name)&&e.target.closest("#g8-routine"))routineVisibility(e.target.form);if(e.target.name==="notification_mode"&&e.target.closest("#g8-agreement"))agreementVisibility(e.target.form);});
   function scheduleDraftSave(e){if(e.target.id==="g8-chat-input"){coachInputDraft=e.target.value;clearTimeout(draftTimer);draftTimer=setTimeout(()=>saveCoachInput().catch(()=>{}),500);}if(activeDraft&&e.target.form===activeDraft.form){clearTimeout(draftTimer);draftTimer=setTimeout(()=>saveDraft().catch(()=>{}),500);}}
   app.addEventListener("input",scheduleDraftSave);app.addEventListener("change",scheduleDraftSave);
   app.addEventListener("touchstart",e=>{let strip=e.target.closest(".g8-date-scroll");if(strip&&dateSettleTimer){clearTimeout(dateSettleTimer);dateSettleTimer=0;render();strip=$(".g8-date-scroll");}if(strip&&e.touches.length===1){if(dateFrame)cancelAnimationFrame(dateFrame);const step=strip.getBoundingClientRect().width/7;dateTouch={x:e.touches[0].clientX,y:e.touches[0].clientY,dx:0,dy:0,strip,step,buttons:Array.from(strip.children)};dateTouch.buttons.forEach(n=>{n.style.transition="none";n.style.willChange="transform";});}else dateTouch=null;},{passive:true});
@@ -557,7 +571,12 @@
         const control=$('[data-act="'+a+'"]');
         if(control)control.focus();
       }
-      else if(a==="filter"){monthGrid.filter=id;render();}
+      else if(a==="filter" && tab==="today" && ["all","pledged"].includes(id)){
+        activityFilters.today=id;
+        render();
+        const filterButton=$('[data-act="filter"][data-id="'+id+'"]');
+        if(filterButton)filterButton.focus();
+      }
       else if(a==="changes"){const s=session(id);open("What needs changing?",button("Move this session","move",id,"primary")+button("Edit the repeating schedule","schedule",s.routine_id,"outline")+button("I need rest","rest",s.routine_id,"outline")+button("Talk it through","coach",id,"outline")+button("Review skipping this session","recover",id,"text"));}
       else if(a==="move"){const s=session(id),recovery=$("#g8-recovery"),reason=recovery&&recovery.elements.reason?recovery.elements.reason.value:"";scheduleForm(s.routine_id,id,false,reason);}
       else if(a==="recover")recover(session(id));
