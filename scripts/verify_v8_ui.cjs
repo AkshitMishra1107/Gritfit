@@ -16,6 +16,11 @@ async function verifySourceChecks(){
  const ui=sandbox.window.__ui;
  const body={name:'Example',preferences:{voice_style:'energetic'},routines:[{id:'gym',name:'Gym',mode:'pledged',activity:'gym',photo_context:'gym',timezone:'UTC'},{id:'walk',name:'Walk',mode:'personal',activity:'walk',photo_context:'walk',timezone:'UTC',flexible:true}],agreements:[],sessions:[{id:'unclear',routine_id:'gym',name:'Gym',mode:'pledged',activity:'gym',verification:'photo',state:'unverified',opens_at:'2027-01-04T09:00:00Z',closes_at:'2027-01-04T10:00:00Z',evidence:{start:{status:'uncertain'}}},{id:'personal',routine_id:'walk',name:'Walk',mode:'personal',state:'completed',opens_at:'2027-01-04T12:00:00Z',closes_at:'2027-01-04T12:01:00Z'},{id:'prior-month',routine_id:'walk',mode:'personal',state:'completed',opens_at:'2026-12-04T12:00:00Z'}],outbox:[],weekly_review:{routines:[{routine_id:'gym',name:'Gym',completed:1,planned:3,missed:1,rest:1,recovery_days:2.5,awaiting_return:true,hardest_slot:{slot_id:"mon",day:0,start:"09:00",end:"10:00",sample:3,misses:2,planned:3,window_weeks:8}},{routine_id:'walk',name:'Walk',completed:2,planned:2,missed:0,rest:0,target:3,remaining:1,awaiting_return:false}]}};
  ui.setFixture(body);ui.closeUI();
+ body.routines.push({id:'travel',name:'Travel workout',mode:'personal',timezone:'Asia/Kolkata'});
+ body.sessions.push({id:'travel-next',routine_id:'travel',name:'Travel workout',mode:'personal',state:'scheduled',opens_at:'2027-01-04T13:00:00Z',closes_at:'2027-01-04T14:00:00Z'});
+ assert.match(ui.today(), /Travel workout<\/strong><small>6:30 pm · Planned/);
+ body.sessions.pop();
+ body.routines.pop();
  const click=async(action,id)=>events.click({target:{closest(){return {dataset:{act:action,id},disabled:false};}}});
  assert.equal(ui.localSpeechOnly('offline'),true);assert.equal(ui.localSpeechOnly(undefined),true);assert.equal(ui.localSpeechOnly('unknown'),true);assert.equal(ui.localSpeechOnly('gnani'),false);
  await ui.speak('Private saved reason',undefined,'warm');assert.equal(actions.at(-1).values.local_only,true);await click('replay');assert.equal(actions.at(-1).values.local_only,true);
