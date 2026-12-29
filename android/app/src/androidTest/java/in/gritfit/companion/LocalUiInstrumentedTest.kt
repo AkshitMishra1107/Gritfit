@@ -102,12 +102,15 @@ class LocalUiInstrumentedTest {
             js("document.querySelector('#g8-routine [name=name]').value='Evening movement';document.querySelector('#g8-routine [name=goal]').value='Move more';document.querySelector('#g8-routine [name=reminders]').checked=false;document.querySelector('#g8-routine .primary').click()")
             expect("document.querySelector('[data-act=confirm-callback]')")
             js("document.querySelector('[data-act=confirm-callback]').click()")
-            expect("document.querySelector('.g8-nav [data-id=today][aria-current=page]') && document.querySelector('.g8-coach-scene')")
+            // The background Today view renders as soon as the routine is saved, while
+            // first-use settings/draft writes may still keep the confirmation open.
+            // Wait for the completed flow before sending the next navigation action.
+            expect("!document.querySelector('#g8-layer .g8-sheet') && document.querySelector('.g8-nav [data-id=today][aria-current=page]') && document.querySelector('.g8-coach-scene')")
             expect("document.querySelectorAll('.g8-date-scroll button').length===7")
             assertTrue("All four primary tabs must be present",js("Array.from(document.querySelectorAll('.g8-nav [data-id]')).map(n=>n.dataset.id).join(',')==='today,plan,progress,you'")=="true")
             assertTrue(js("document.documentElement.scrollWidth<=innerWidth+1")=="true")
             js("document.querySelector('.g8-nav [data-id=plan]').click()")
-            expect("document.querySelector('.g8-routine') && document.body.innerText.includes('Evening movement')")
+            expect("document.querySelector('.g8-nav [data-id=plan][aria-current=page]') && document.querySelector('.g8-routine') && document.body.innerText.includes('Evening movement')")
             js("document.querySelector('.g8-nav [data-id=progress]').click()")
             expect("document.querySelector('.g8-month')")
             js("document.querySelector('.g8-nav [data-id=you]').click()")
