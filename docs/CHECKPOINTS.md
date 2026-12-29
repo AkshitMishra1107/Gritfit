@@ -2,6 +2,24 @@
 
 Work is on `build/free-local-app`, with changes proposed in [draft pull request #1](https://github.com/AkshitMishra1107/Gritfit/pull/1). The original repository commit and the supplied Build Guide were preserved.
 
+## Standalone Android checkpoints
+
+These saved commits continue the original history; they are not a squashed replacement. Requirements and design snapshots are indexed in [planning](planning/README.md). The latest verified release is **0.10.0**, code 11. Its [release record](planning/iteration-014-managed-release.md) distinguishes local/provider/emulator results from the remaining physical-phone trial. Newly triggered GitHub Actions runs are separate receipts; historical green runs below do not establish their status.
+
+| Checkpoint | Commit | Contents |
+| --- | --- | --- |
+| Offline phone foundation | `86881c6` | Standalone Android 9 package, camera context, voice and consent-bound SIM acknowledgements |
+| Connected plan and schedule | `2616a02`, `da67656` | Mixed routines, prospective schedule editing, monthly activity grid and agreement rules |
+| Gnani conversational coach | `9f7b402`, `81d4db4` | Contextual AI, natural speech, cancellation and private settings |
+| Free managed service | `f3f5726`, `c811d26` | Bounded private relay, native activation and honest readiness |
+| Living coach and recovery | `42bed98` | Coach scene, ten-minute check-ins, deliberate extra logs and fresh-evidence comebacks |
+| Live managed voice verified | `3854264` | Real contextual chat, native playback and synthetic transcription; Android AudioTrack and Worker fetch fixes |
+| Signed Android 0.10.0 | `b860da3` | Compatible publisher signature, packaged source/model checks, connected onboarding and install instructions |
+
+Current receipts: 411 Python engine tests, 59 JVM checks, 24 relay checks, two actual Android playback regressions, one live managed three-endpoint test and one connected onboarding test. Their scopes and limitations are recorded in the release document. No private provider key or publisher identity belongs in Git; APKs and generated builds are also excluded.
+
+## Earlier web and integration history
+
 | Checkpoint | Commit | Contents |
 |---|---|---|
 | Foundation and plan | `dedd0cb` | Preserve proposal and source guide; record assumptions and free-first plan. |

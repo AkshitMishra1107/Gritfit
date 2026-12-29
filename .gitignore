@@ -21,5 +21,14 @@ test-results/
 .DS_Store
 *.sqlite*
 *.storage.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+**/signing/
+*.apk
+*.apk.idsig
+*.apk.sha256
+release-package/
 .gritfit-encrypted-*.tmp
 

@@ -2,6 +2,13 @@
 
 Gritfit is a recovery-first fitness commitment app. It helps someone set a routine, plan sessions, see their follow-through, and recover after a missed session without treating a streak as the goal.
 
+## Requirements and build history
+
+- [Planning and requirements index](docs/planning/README.md): original scope, reviewed suggestions and later confirmed decisions, kept as separate iterations.
+- [Feature status](docs/planning/iteration-010-feature-status.md) and [current release evidence](docs/planning/iteration-014-managed-release.md): implemented paths, test results and remaining phone acceptance.
+- [Git checkpoints](docs/CHECKPOINTS.md): the progression from the initial concept to the standalone Android app. Commits are preserved without squashing.
+- [Original concept](docs/ORIGINAL_CONCEPT.md): the early Cult.fit presentation, retained for context. No live Cult.fit partnership or integration is claimed.
+
 ## Start with the Android app
 
 The standalone Android 9+ app is the primary phone experience. The [Android guide](docs/ANDROID_PHONE.md) covers installation, camera check-ins, voice, commitments, SMS, backups, testing and private signing. The APK runs on the phone without a server. The optional website below is a separate earlier experience.

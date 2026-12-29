@@ -27,6 +27,10 @@ jobs:
       - run: node --check web/app-v8.js
       - run: node --check web/app-legacy.js
       - run: node --check web/android.js
+      - name: Verify connected UI source contracts
+        run: node scripts/verify_v8_ui.cjs --source-checks
+      - name: Verify free coach relay without provider calls
+        run: node --test cloud/coach-proxy/test/proxy.test.mjs
       - run: node --test tests/test_web_v4.mjs
       - run: python -m compileall -q backend run.py index.py
       - name: Exercise the running demo
