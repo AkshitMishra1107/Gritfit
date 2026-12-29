@@ -206,7 +206,6 @@
     return list.filter(s=>filter==="all" || (filter==="pledged"?s.mode==="pledged":s.routine_id===filter));
   }
   function verifiedPledged(s){return s.mode==="pledged"&&s.state==="completed"&&["photo_context","friend_confirmed"].includes(s.completion_source);}
-  function graphCount(list){return list.filter(s=>activityFilter()==="pledged"?verifiedPledged(s):s.state==="completed").length;}
   function graphLevel(count,max,binary=false){return count?binary?5:Math.max(1,Math.ceil(count/Math.max(1,max)*5)):0;}
   function monthSessions() {
     const prefix=key(new Date(month.getFullYear(),month.getMonth(),1)).slice(0,7);
@@ -232,14 +231,32 @@
 
   function monthGrid() {
     const yy=month.getFullYear(),mm=month.getMonth(),offset=(new Date(yy,mm,1).getDay()+6)%7,count=new Date(yy,mm+1,0).getDate();
-    const filter=activityFilter();
-    const binary=filter==="pledged",maximum=Math.max(0,...Array.from({length:count},(_,i)=>graphCount(progressSessions(daySessions(key(new Date(yy,mm,i+1)))))));
+    const filter = activityFilter();
+    const binary = filter === "pledged";
+    const prefix = key(new Date(yy, mm, 1)).slice(0, 7);
+    const summaries = new Map();
+    let maximum = 0;
+    for (const entry of progressSessions(sessions())) {
+      if (entry.state === "cancelled") continue;
+      const date = sd(entry);
+      if (!date.startsWith(prefix)) continue;
+      const summary = summaries.get(date) || {done: 0, missed: false, rest: false, uncertain: false};
+      if (binary ? verifiedPledged(entry) : entry.state === "completed") {
+        summary.done++;
+        maximum = Math.max(maximum, summary.done);
+      }
+      if (entry.state === "missed" || entry.state === "skipped") summary.missed = true;
+      if (entry.state === "rest") summary.rest = true;
+      if (entry.state === "unverified") summary.uncertain = true;
+      summaries.set(date, summary);
+    }
+    const todayKey = key(new Date());
     let cells=days.map(d=>'<span class="g8-weekday" aria-hidden="true">'+d.slice(0,1)+'</span>').join("");
     for(let i=0;i<offset;i++)cells+='<span></span>';
     for(let d=1;d<=count;d++){
-      const k=key(new Date(yy,mm,d)),list=progressSessions(daySessions(k)),done=graphCount(list);
-      const missed=list.some(s=>["missed","skipped"].includes(s.state)),rest=list.some(s=>s.state==="rest"),uncertain=list.some(s=>s.state==="unverified");
-      cells+='<button class="g8-day level'+graphLevel(done,maximum,binary)+(k===key(new Date())?" now":"")+(k===day?" chosen":"")+(k>key(new Date())?" future":"")+'" data-act="day-detail" data-id="'+k+'" aria-label="'+E(dateText(k)+", "+done+(binary?" verified pledged completions":" completed")+(missed?", missed session":"")+(rest?", protected rest":"")+(uncertain?", unverified":""))+'"><span>'+d+'</span><span class="g8-day-markers">'+(missed?'<i class="miss"></i>':"")+(rest?'<i class="rest"></i>':"")+(uncertain?'<i class="uncertain"></i>':"")+'</span></button>';
+      const k=key(new Date(yy,mm,d));
+      const {done=0,missed=false,rest=false,uncertain=false}=summaries.get(k)||{};
+      cells+='<button class="g8-day level'+graphLevel(done,maximum,binary)+(k===todayKey?" now":"")+(k===day?" chosen":"")+(k>todayKey?" future":"")+'" data-act="day-detail" data-id="'+k+'" aria-label="'+E(dateText(k)+", "+done+(binary?" verified pledged completions":" completed")+(missed?", missed session":"")+(rest?", protected rest":"")+(uncertain?", unverified":""))+'"><span>'+d+'</span><span class="g8-day-markers">'+(missed?'<i class="miss"></i>':"")+(rest?'<i class="rest"></i>':"")+(uncertain?'<i class="uncertain"></i>':"")+'</span></button>';
     }
     const filterName=binary?"Pledged activity":(routine(filter)||{}).name||"All activity";
     const values=maximum<=5?Array.from({length:maximum+1},(_,i)=>i):[0,...Array.from({length:5},(_,i)=>Math.ceil((i+1)*maximum/5))],legend=binary?'<span class="g8-legend-cell level0"></span>No verified completion <span class="g8-legend-cell level5"></span>Verified completion':values.map(value=>'<span class="g8-legend-cell level'+graphLevel(value,maximum)+'"></span>'+value).join(" ");
