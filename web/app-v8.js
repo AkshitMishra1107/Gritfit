@@ -209,6 +209,13 @@
     const rows=(S().migration||{}).ledger_history||[];
     return rows.length?'<section class="g8-restored-history"><h2>Restored ledger history</h2><p class="g8-help">Historical records only. These do not restart payment or message authority. External payments remain self-reported.</p>'+rows.map(row=>'<div class="g8-list-row"><span>'+E(row.type==="payment"?"Reported external payment":"Recorded extra miss")+'<small>'+E(row.period||"")+' · '+E(row.status||"Imported")+'</small></span><strong>'+money(row.amount_rupees)+'</strong></div>').join("")+'</section>':"";
   }
+  function monthButton(action, symbol, direction) {
+    const label = (direction < 0 ? "Previous month" : "Next month") + ", " +
+      new Date(month.getFullYear(), month.getMonth() + direction, 1)
+        .toLocaleDateString("en-GB", {month: "long", year: "numeric"});
+    return '<button type="button" class="g8-button icon" '+attr(action)+' aria-label="'+E(label)+'">'+symbol+'</button>';
+  }
+
   function monthGrid() {
     const yy=month.getFullYear(),mm=month.getMonth(),offset=(new Date(yy,mm,1).getDay()+6)%7,count=new Date(yy,mm+1,0).getDate();
     const binary=monthGrid.filter==="pledged",maximum=Math.max(0,...Array.from({length:count},(_,i)=>graphCount(progressSessions(daySessions(key(new Date(yy,mm,i+1)))))));
@@ -221,7 +228,7 @@
     }
     const filterName=monthGrid.filter==="pledged"?"Pledged activity":(routine(monthGrid.filter)||{}).name||"All activity";
     const values=maximum<=5?Array.from({length:maximum+1},(_,i)=>i):[0,...Array.from({length:5},(_,i)=>Math.ceil((i+1)*maximum/5))],legend=binary?'<span class="g8-legend-cell level0"></span>No verified completion <span class="g8-legend-cell level5"></span>Verified completion':values.map(value=>'<span class="g8-legend-cell level'+graphLevel(value,maximum)+'"></span>'+value).join(" ");
-    return '<div class="g8-month-head">'+button("‹","month-prev",null,"icon")+'<strong>'+month.toLocaleDateString("en-GB",{month:"long",year:"numeric"})+'</strong>'+button("›","month-next",null,"icon")+'</div><p class="g8-help g8-grid-scope">'+E(filterName)+(binary?' · any verified pledged completion colours the day':' · colour shows completed activities; month maximum '+maximum)+'</p><div class="g8-grid-scroll"><div class="g8-month">'+cells+'</div></div><div class="g8-legend">'+legend+'</div>';
+    return '<div class="g8-month-head">'+monthButton("month-prev","‹",-1)+'<strong>'+month.toLocaleDateString("en-GB",{month:"long",year:"numeric"})+'</strong>'+monthButton("month-next","›",1)+'</div><p class="g8-help g8-grid-scope">'+E(filterName)+(binary?' · any verified pledged completion colours the day':' · colour shows completed activities; month maximum '+maximum)+'</p><div class="g8-grid-scroll"><div class="g8-month">'+cells+'</div></div><div class="g8-legend">'+legend+'</div>';
   }
   function sessionCard(s,small,main=false) {
     const r=routine(s.routine_id)||{},zone=r.timezone,personal=s.mode==="personal";
@@ -543,7 +550,12 @@
       else if(a==="checkin-reason"){$("#g8-transcript").textContent="What got in the way? Tell me privately, or use Move or Rest when that fits.";$("#g8-chat-input").focus();}
       else if(a==="session")detail(session(id));
       else if(a==="day-detail"){const list=progressSessions(daySessions(id));open(dateText(id),list.length?list.map(s=>'<button class="g8-list-row" data-act="session" data-id="'+E(s.id)+'"><span><strong>'+E(s.name||(routine(s.routine_id)||{}).name)+'</strong><small>'+E(labels[s.state]||s.state)+' · '+E(completionLabel(s.completion_source||s.mode))+'</small></span>'+icon("arrow")+'</button>').join(""):'<p>No activity recorded for this day and activity choice.</p>');}
-      else if(a==="month-prev"||a==="month-next"){month=new Date(month.getFullYear(),month.getMonth()+(a==="month-next"?1:-1),1);render();}
+      else if(a==="month-prev"||a==="month-next"){
+        month=new Date(month.getFullYear(),month.getMonth()+(a==="month-next"?1:-1),1);
+        render();
+        const control=$('[data-act="'+a+'"]');
+        if(control)control.focus();
+      }
       else if(a==="filter"){monthGrid.filter=id;render();}
       else if(a==="changes"){const s=session(id);open("What needs changing?",button("Move this session","move",id,"primary")+button("Edit the repeating schedule","schedule",s.routine_id,"outline")+button("I need rest","rest",s.routine_id,"outline")+button("Talk it through","coach",id,"outline")+button("Review skipping this session","recover",id,"text"));}
       else if(a==="move"){const s=session(id),recovery=$("#g8-recovery"),reason=recovery&&recovery.elements.reason?recovery.elements.reason.value:"";scheduleForm(s.routine_id,id,false,reason);}
