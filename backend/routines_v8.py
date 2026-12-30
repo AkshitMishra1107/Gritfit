@@ -82,8 +82,10 @@ def initialise(w, now):
     s = {'schema_version': 8, 'name': old.get('name') or (w.get('profile') or {}).get('name', ''),
          'preferences': {'appearance': 'system', 'coach_character': 'bumi', 'voice_style': 'warm',
                          'voice_gender': 'female', 'mute_coach': False, 'reduced_motion': False,
+                         'clock_format': '12h',
                          'quiet_start': '21:00', 'quiet_end': '08:00', 'usage_consent': False,
                          'coach_checkins_enabled': True, 'coach_scene_hint_seen': False,
+                         'celebrations_enabled': True,
                          'spoken_reminders': False, 'retention_days': 30, 'voice_id': '', 'large_text': False},
          'routines': [], 'sessions': [], 'agreements': [], 'ledger': [], 'outbox': [],
          'conversation': {'messages': [], 'proposal': None, 'context_session_id': None},
@@ -1363,12 +1365,12 @@ def spoken_time(at):
 
 def settings(s,p,w):
     if not isinstance(p,dict):raise DomainError('Choose valid preferences.')
-    choices={'appearance':{'light','dark','system'},'coach_character':{'bumi','pip','nori'},'voice_style':{'warm','energetic'},'voice_gender':{'male','female'}}
+    choices={'appearance':{'light','dark','system'},'coach_character':{'bumi','pip','nori'},'voice_style':{'warm','energetic'},'voice_gender':{'male','female'},'clock_format':{'12h','24h'}}
     for key,values in choices.items():
         if key in p:
             if not isinstance(p[key],str) or p[key] not in values:raise DomainError('Choose an available setting.')
             s['preferences'][key]=p[key]
-    for key in ('mute_coach','reduced_motion','usage_consent','spoken_reminders','large_text','coach_checkins_enabled','coach_scene_hint_seen'):
+    for key in ('mute_coach','reduced_motion','usage_consent','spoken_reminders','large_text','coach_checkins_enabled','coach_scene_hint_seen','celebrations_enabled'):
         if key in p:
             if type(p[key]) is not bool:raise DomainError('Choose an on/off setting.')
             s['preferences'][key]=p[key]
