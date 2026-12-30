@@ -247,6 +247,23 @@ class FeatureCompletion(unittest.TestCase):
         self.ok('/v8/rest', {'routine_ids': [rid], 'sessions': 2})
         self.assertEqual({x['id'] for x in preview['sessions']}, {x['id'] for x in self.s['sessions'] if x['state'] == 'rest'})
 
+    def test_next_session_rest_keeps_previous_miss_and_pledge_amount(self):
+        routine_id = self.routine(mode='pledged')
+        agreement_id = self.group(routine_id)
+        missed_id = self.session(routine_id)['id']
+        self.now += timedelta(days=1)
+        self.refresh()
+
+        request = {'routine_ids': [routine_id], 'sessions': 1}
+        preview = self.ok('/v8/rest/preview', request)['preview']['sessions']
+        self.assertEqual(1, len(preview))
+        self.assertNotEqual(missed_id, preview[0]['id'])
+        self.ok('/v8/rest', request)
+        states = {item['id']: item['state'] for item in self.s['sessions']}
+        self.assertEqual('missed', states[missed_id])
+        self.assertEqual('rest', states[preview[0]['id']])
+        self.assertEqual(500, next(g for g in self.s['agreements'] if g['id'] == agreement_id)['period_total'])
+
     def test_timezone_travel_preview_preserves_original_identity_and_absolute_or_local_choice(self):
         rid = self.routine(); original = deepcopy(self.session(rid)); before = deepcopy(self.s)
         payload = {'routine_id': rid, 'scope': 'future', 'effective_date': '2027-01-05', 'timezone': 'Asia/Kolkata', 'timezone_policy': 'keep_absolute', 'preview': True}

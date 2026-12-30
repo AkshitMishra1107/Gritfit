@@ -994,11 +994,17 @@ def protect(s,p,now):
         if not isinstance(ids,list):raise DomainError('Choose sessions to protect.')
         for identifier in ids:find(s['sessions'],identifier)
     candidates=[x for x in s['sessions'] if x['state'] not in {'completed','cancelled','rest'} and stamp(x['response_deadline'])>=now-timedelta(days=1) and (not routine_ids or x['routine_id'] in routine_ids)]
-    if ids:candidates=[x for x in candidates if x['id'] in ids]
-    elif p.get('until_date'):
-        end=date.fromisoformat(p['until_date'])
-        candidates=[x for x in candidates if stamp(x['opens_at']).astimezone(ZoneInfo(find(s['routines'],x['routine_id'])['timezone'])).date()<=end]
-    else:candidates=candidates[:integer(p.get('sessions',2),1,100)]
+    if ids is not None:
+        candidates=[x for x in candidates if x['id'] in ids]
+    else:
+        # Rest selected for a time period must not undo an existing pledge outcome.
+        # A correction can still name the specific settled session explicitly.
+        candidates=[x for x in candidates if x['state'] not in FINAL and stamp(x['response_deadline'])>=now]
+        if p.get('until_date'):
+            end=date.fromisoformat(p['until_date'])
+            candidates=[x for x in candidates if stamp(x['opens_at']).astimezone(ZoneInfo(find(s['routines'],x['routine_id'])['timezone'])).date()<=end]
+        else:
+            candidates=candidates[:integer(p.get('sessions',2),1,100)]
     for x in candidates:
         x['history'].append({'type':'protected_rest','previous':x['state'],'at':iso(now)})
         x['state']='rest'
