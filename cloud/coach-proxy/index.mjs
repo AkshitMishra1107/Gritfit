@@ -72,8 +72,13 @@ export async function readBounded(stream, maximum, declaredLength = null, timeou
 async function requestJson(request, maximum) {
   insist(request.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() === 'application/json');
   const bytes = await readBounded(request.body, maximum, request.headers.get('Content-Length'));
-  try { return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); }
-  finally { bytes.fill(0); }
+  try {
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  } catch {
+    throw new Refusal(400, 'invalid_request');
+  } finally {
+    bytes.fill(0);
+  }
 }
 function chat(value) {
   keys(value, ['model', 'messages', 'temperature', 'max_tokens', 'reasoning_effort', 'stream', 'response_format']);
@@ -145,7 +150,12 @@ async function stt(request) {
   const raw = await readBounded(request.body, 810000, request.headers.get('Content-Length'));
   let wav, multipart;
   try {
-    const form = await new Response(raw, { headers: { 'Content-Type': type } }).formData();
+    let form;
+    try {
+      form = await new Response(raw, { headers: { 'Content-Type': type } }).formData();
+    } catch {
+      throw new Refusal(400, 'invalid_request');
+    }
     insist([...form.keys()].length === 3 && [...form.keys()].every(key => ['model', 'language_code', 'audio_file'].includes(key)));
     insist(form.get('model') === 'prisma-v3.0' && form.get('language_code') === 'en-IN');
     const file = form.get('audio_file');

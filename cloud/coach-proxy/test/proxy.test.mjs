@@ -392,3 +392,22 @@ test('queued work crossing UTC midnight cannot forward against a reset daily all
   assert.equal(h.calls.length, 1);
   assert.equal(h.storage.snapshot().usage.requests, 1);
 });
+
+test('malformed JSON, UTF-8 and multipart inputs are client errors without provider reservation', async () => {
+  const h = harness(), { device_token } = await install(h);
+  const inputs = [
+    new Request('https://proxy.example/v1/chat/completions', { method: 'POST', headers: {
+      'Content-Type': 'application/json', 'X-Gritfit-Device-Token': device_token }, body: '{"model":' }),
+    new Request('https://proxy.example/v1/chat/completions', { method: 'POST', headers: {
+      'Content-Type': 'application/json', 'X-Gritfit-Device-Token': device_token }, body: new Uint8Array([255]) }),
+    new Request('https://proxy.example/stt/v3', { method: 'POST', headers: {
+      'Content-Type': 'multipart/form-data; boundary=synthetic', 'X-Gritfit-Device-Token': device_token }, body: '--synthetic' }),
+  ];
+  for (const input of inputs) {
+    const response = await h.service.handle(input);
+    assert.equal(response.status, 400);
+    assert.deepEqual(await response.json(), { error: 'invalid_request' });
+  }
+  assert.equal(h.calls.length, 0);
+  assert.equal(h.storage.snapshot().usage.requests, 0);
+});
