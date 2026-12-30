@@ -377,3 +377,18 @@ test('stalled body reads time out and storage failures cannot forward a provider
   assert.equal((await service.handle(request('/v1/chat/completions', 'a'.repeat(43)))).status, 502);
   assert.equal(calls, 0);
 });
+
+test('queued work crossing UTC midnight cannot forward against a reset daily allowance', async () => {
+  const h = harness(), { device_token } = await install(h);
+  h.clock.ms = Date.parse('2026-12-02T23:59:59.500Z');
+  await h.service.mutate(state => { state.nextDispatchAt = h.clock.ms + 1100; });
+  const response = await h.service.handle(request('/v1/chat/completions', device_token));
+  assert.equal(response.status, 429);
+  assert.deepEqual(await response.json(), { error: 'daily_limit' });
+  assert.equal(h.calls.length, 0);
+  assert.equal(Object.keys(h.storage.snapshot().pending).length, 0);
+  // The client may explicitly submit a new request in the new UTC day. No upstream retry.
+  assert.equal((await h.service.handle(request('/v1/chat/completions', device_token))).status, 200);
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.storage.snapshot().usage.requests, 1);
+});

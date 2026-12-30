@@ -174,9 +174,12 @@ export class ProxyService {
     this.fingerprint = sha256(JSON.stringify([key ?? '', env.INSTALL_IP_HASH_SECRET ?? '', env.FREE_ALLOCATION_CONFIRMED ?? '', env.CONFIG_REVISION ?? '']));
   }
   async mutate(operation) {
-    const fingerprint = await this.fingerprint, now = this.now(), day = dayOf(now);
+    const fingerprint = await this.fingerprint;
     return this.storage.transaction(async transaction => {
-      const state = await transaction.get('budget') ?? { day, usage: emptyUsage(), enrollments: 0, ipEnrollments: {}, devices: {}, blocked: '' };
+      const saved = await transaction.get('budget');
+      // A queued/retried transaction must use its current execution day, not its caller's day.
+      const now = this.now(), day = dayOf(now);
+      const state = saved ?? { day, usage: emptyUsage(), enrollments: 0, ipEnrollments: {}, devices: {}, blocked: '' };
       state.pending ??= {}; state.nextDispatchAt ??= 0; state.lastDispatchAt ??= 0;
       if (state.fingerprint !== fingerprint) { state.fingerprint = fingerprint; state.blocked = ''; }
       if (day > state.day) { state.day = day; state.usage = emptyUsage(); state.enrollments = 0; state.ipEnrollments = {}; }
@@ -228,7 +231,7 @@ export class ProxyService {
       const prepared = path === STT ? await stt(request) : path === CHAT ? chat(await requestJson(request, 100000)) : tts(await requestJson(request, 12000));
       const pendingId = randomToken();
       try {
-        const dispatchAt = await this.mutate((state, now) => {
+        const reservation = await this.mutate((state, now) => {
           this.available(state);
           const device = state.devices[hash]; insist(device, 'unauthorized', 401);
           insist(Object.keys(state.pending).length < LIMITS.dispatch.maximumPending, 'proxy_busy', 429);
@@ -240,14 +243,17 @@ export class ProxyService {
           const dispatchAt = Math.max(now, state.nextDispatchAt);
           state.nextDispatchAt = dispatchAt + LIMITS.dispatch.minimumIntervalMs;
           state.pending[pendingId] = dispatchAt + this.timeoutMs + 5000;
-          return dispatchAt;
+          return { dispatchAt, day: state.day };
         });
-        await this.sleepImpl(Math.max(0, dispatchAt - this.now()));
+        await this.sleepImpl(Math.max(0, reservation.dispatchAt - this.now()));
         // Re-check the actual dispatch time as well as the reserved slot: delayed timers must
         // not wake together and burst. A newly observed upstream block also stops queued calls.
         for (;;) {
           const wait = await this.mutate((state, now) => {
             this.available(state);
+            // Keep the original reservation consumed, but never forward it after daily counters
+            // roll over. A later explicit client request must reserve the new day's allowance.
+            insist(state.day === reservation.day, 'daily_limit', 429);
             insist(state.pending[pendingId], 'proxy_busy', 429);
             const wait = Math.max(0, state.lastDispatchAt + LIMITS.dispatch.minimumIntervalMs - now);
             if (wait === 0) state.lastDispatchAt = now;
@@ -256,6 +262,7 @@ export class ProxyService {
           if (wait === 0) break;
           await this.sleepImpl(wait);
         }
+        insist(dayOf(this.now()) === reservation.day, 'daily_limit', 429);
         return await this.forward(path, prepared);
       } finally {
         prepared.bytes.fill(0);
