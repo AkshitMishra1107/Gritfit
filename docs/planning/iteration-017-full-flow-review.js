@@ -341,8 +341,8 @@ function makeEl(n){
  if(n.type==="TEXT"){
   const display=n.fontName?.family==="Geist";if(display)el.classList.add("display");
   st.fontSize=n.fontSize+"px";st.lineHeight=(n.lineHeight?.value??Math.round(n.fontSize*1.24))+"px";
-  st.letterSpacing=(n.letterSpacing?.value??0)+"px";
-  st.fontWeight=n.fontName?.style==="Black"?"890":n.fontName?.style==="Bold"?"790":n.fontName?.style==="Semi Bold"?"690":"435";
+  st.letterSpacing=Math.max(display?-n.fontSize*.047:-n.fontSize*.015,n.letterSpacing?.value??0)+"px";
+  st.fontWeight=n.fontName?.style==="Black"?"650":n.fontName?.style==="Bold"?"640":n.fontName?.style==="Semi Bold"?"580":"420";
   st.color=paint?.color?cssColor(paint.color,paint.opacity??1):"#121212";
   st.textAlign=(n.textAlignHorizontal??"LEFT").toLowerCase();el.textContent=n.characters;
  } else if(paint?.type==="SOLID")st.background=cssColor(paint.color,paint.opacity??1);
