@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Gritfit — Full design review</title>
+<style>
+:root{color-scheme:light;--paper:#f9f9f9;--panel:#fff;--ink:#000000;--muted:#646464;--line:#dfdfdb;--orange:#e85002;--deep:#9d310e;--soft:#f9ded0;--canvas:#ececec;font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif}*{box-sizing:border-box}body{margin:0;color:var(--ink);background:var(--canvas)}button,a{font:inherit}button{color:inherit}button,a{cursor:pointer}a{color:var(--deep)}button:focus-visible,a:focus-visible{outline:3px solid #136d69;outline-offset:3px}button[hidden],[hidden]{display:none!important}.review{max-width:1240px;margin:auto;padding:33px 24px 42px;display:grid;grid-template-columns:minmax(235px,315px) minmax(320px,560px) minmax(145px,240px);gap:26px;align-items:start}.intro{padding:10px 0 15px}.brand{font-size:2.1rem;font-weight:930;letter-spacing:-.1em;line-height:1;margin:0 0 20px}.brand span{color:var(--orange)}h1{font-size:clamp(2.25rem,4vw,4rem);line-height:.91;letter-spacing:-.085em;margin:0;font-weight:900}.intro p,.notes p{color:var(--muted);font-size:.85rem;line-height:1.5}.source-links{font-size:.76rem;margin:14px 0}.chapters{margin-top:19px;display:grid;gap:5px}.chapter{min-height:50px;padding:7px 10px;text-align:left;background:none;border:0;border-radius:12px;display:flex;align-items:center;justify-content:space-between;gap:5px;font-size:.93rem;font-weight:760}.chapter small{color:inherit;font-size:.65rem;font-weight:600}.chapter[aria-pressed=true]{background:var(--ink);color:#fff}.chapter:not([aria-pressed=true]):hover,.option:hover{background:#f3f3f0}.canvas{display:grid;justify-items:center;gap:12px;min-width:0}.phone-wrap{width:390px;height:844px;position:relative}.phone{width:390px;height:844px;isolation:isolate;position:relative;overflow:hidden;box-shadow:0 24px 74px #1b100f42;border-radius:29px;background:var(--paper);transform-origin:top left}.phone iframe{width:100%;height:100%;border:0;display:block}.layer{position:absolute;margin:0}.shape{overflow:hidden}.shape img{display:block;position:absolute;max-width:none}.type{white-space:pre-wrap;word-break:normal}.type.display{font-family:Geist,Inter,system-ui,sans-serif}.hit{border:0;background:transparent;padding:0;overflow:hidden}.hit:hover{filter:brightness(1.05)}.cut{overflow:hidden}.ink{color:var(--ink)}.frame-indicator{position:relative;display:flex;align-items:center;justify-content:space-between;gap:9px;width:min(390px,100%);font-size:.75rem;color:var(--muted)}.frame-indicator strong{line-height:1.3;color:var(--ink)}.frame-indicator button{height:38px;min-width:38px;border:1px solid #b7b7af;background:var(--panel);border-radius:11px}.frame-indicator button:disabled{opacity:.38;cursor:default}.notes{padding-top:15px}.notes h2{font-size:.93rem;letter-spacing:-.025em;margin:0 0 8px}.options{max-height:560px;overflow:auto;display:grid;gap:3px}.option{min-height:43px;background:transparent;border:0;border-radius:9px;font-size:.78rem;font-weight:700;text-align:left;padding:6px 7px}.option[aria-current=page]{background:var(--soft);color:#741f0a}.swatches{display:flex;gap:4px;margin-top:16px}.swatches i{width:29px;height:29px;border-radius:50%;border:1px solid #0002}.mobile-index{display:none;border:1px solid #afafa8;background:#fff;border-radius:11px;min-height:42px;padding:3px 8px}.notice{font-size:.74rem;line-height:1.4;color:var(--muted)}
+@media(max-width:985px){.review{grid-template-columns:220px minmax(340px,1fr);gap:22px}.notes{grid-column:1/-1;padding:0}.options{max-height:none;display:flex;flex-wrap:wrap}.option{border:1px solid #d0d0ca;text-align:center;min-height:40px}.notice{max-width:600px}}
+@media(max-width:670px){.review{display:block;padding:14px 8px 24px}.intro{padding:0 3px 11px}.brand{font-size:1.35rem;margin:0 0 6px}h1{font-size:2.02rem}.intro p,.source-links,.chapters,.swatches,.notes{display:none}.mobile-index{display:inline-block;margin-top:9px;width:100%}.canvas{margin:auto}.phone-wrap,.frame-indicator{max-width:100%}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<main class="review">
+ <header class="intro">
+  <div class="brand">gritfit<span>.</span></div>
+  <h1>From the first week to closure.</h1>
+  <p>Design review · Choose a chapter or follow the controls on the phone.</p>
+  <div class="chapters" id="chapters" aria-label="Journey chapters"></div>
+  <label class="sr" for="mobile-index">Jump to a screen</label><select class="mobile-index" id="mobile-index"></select>
+  <div class="swatches" aria-label="Brand orange, black, white and three greys"><i style="background:#e85002"></i><i style="background:#000"></i><i style="background:#f9f9f9"></i><i style="background:#646464"></i><i style="background:#a7a7a7"></i><i style="background:#333"></i></div>
+  <div class="source-links"><a href="https://www.figma.com/design/dM7HROVJ9chwzDD8Q3dCCs">Earlier editable Figma canvas</a> · <a href="iteration-017-visual-review.md">Design notes</a></div>
+ </header>
+ <section class="canvas" aria-label="Current screen preview">
+  <div class="phone-wrap" id="phone-wrap"><div class="phone" id="device"></div></div>
+  <div class="frame-indicator"><button id="back" aria-label="Previous screen in chapter">‹</button><strong id="screen-name" aria-live="polite"></strong><button id="forward" aria-label="Next screen in chapter">›</button></div>
+ </section>
+ <aside class="notes">
+  <h2 id="chapter-label">Screens in this chapter</h2>
+  <div class="options" id="screens" aria-labelledby="chapter-label"></div>
+  <p class="notice">Screens and actions use example data. Camera, voice, SMS, and account actions are demonstrated in the review.</p>
+ </aside>
+</main>
+<script src="iteration-017-full-flow-review.js"></script>
+</body>
+</html>

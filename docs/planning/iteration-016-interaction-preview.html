@@ -18,6 +18,7 @@ dialog{width:min(100% - 24px,395px);max-height:90dvh;background:var(--paper);col
 @supports not (backdrop-filter:blur(1px)){.glass{background:#221912ec}.action{background:var(--accent)}.action[data-status=done]{background:#dcedd2}}
 @media(max-width:680px){body{background:var(--paper)}.preview{display:block;padding:0}.intro{display:none}.phone{width:100%;height:100dvh;min-height:660px;border-radius:0;box-shadow:none}.dock{bottom:max(19px,env(safe-area-inset-bottom));}.bottom{bottom:98px}.bumi{bottom:409px;right:18px}.details h2{font-size:clamp(38px,11vw,51px)}}
 .wall .photo{left:calc(50% - var(--col) * var(--photo-side) - clamp(50%, var(--crop,.5) * var(--photo-side), var(--photo-side) - 50%))}
+.editorial{--accent:#e85002;--ink:#000;--paper:#f9f9f9;--ivory:#f9f9f9;--muted:#646464;--stroke:#dfdfdf;--dark:#333;--dark-accent:#9d310e}.editorial .details{border-radius:23px;background:#141414cb;box-shadow:inset 0 1px 0 #fff2,0 8px 26px #100b073c}.editorial .action{border-radius:19px;color:#000}.editorial .dock{border-radius:24px;background:#000f}.editorial .dock button,.editorial .dock a{border-radius:17px}.editorial .dock button[aria-current=page]{color:#000}.editorial .arrow{border-radius:16px}.editorial .seg{border-radius:18px}.editorial .seg button,.editorial .cell{border-radius:11px}.editorial .detail-panel{border-radius:17px}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}.bumi.greeting .speech{opacity:1}}
 </style>
 </head>
@@ -62,13 +63,18 @@ dialog{width:min(100% - 24px,395px);max-height:90dvh;background:var(--paper);col
 const paths={home:"M3 10 12 3l9 7v9h-5v-6H8v6H3z",plan:"M4 6h16v14H4zm4-3v5m8-5v5M4 11h16",graph:"M4 20h16M7 16v-5m5 5V6m5 10v-7",you:"M5 20c0-4 3-6 7-6s7 2 7 6M12 5a3 3 0 1 0 0 6 3 3 0 1 0 0-6",left:"m14 5-7 7 7 7",right:"m10 5 7 7-7 7",check:"m5 12 4 4 10-10",play:"m9 5 11 7-11 7z",close:"m6 6 12 12m0-12L6 18"};
 const icon=k=>'<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="'+paths[k]+'"/></svg>';
 const $=sel=>document.querySelector(sel);
-const gridArt="assets/iteration-016/activity-photos.png";
+const previewOptions=new URLSearchParams(location.search);
+const editorial=previewOptions.get("art")==="editorial";
+const embedded=previewOptions.has("embed")&&window.parent!==window;
+if(editorial)document.documentElement.classList.add("editorial");
+const gridArt=editorial?"assets/iteration-017/editorial-activity-photos.png":"assets/iteration-016/activity-photos.png";
 const activities={
  gym:{name:"Strength session",window:"5:30–6:30 pm",place:"Local gym",pledged:true,col:0,row:0,crop:.69},
  run:{name:"Evening run",window:"6:40–7:05 pm",place:"Running track",pledged:false,col:1,row:0,crop:.50},
  walk:{name:"Walk",window:"7:15–7:40 pm",place:"Around the neighbourhood",pledged:false,col:0,row:1,crop:.57},
  home:{name:"Home workout",window:"6:00–6:35 pm",place:"At home",pledged:false,col:1,row:1,crop:.5}
 };
+if(editorial){activities.gym.crop=.54;activities.run.crop=.54;activities.walk.crop=.52;}
 const days=["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
 const tabNames=[["activity","Today","home"],["planner","My plan","plan"],["progress","Progress","graph"]];
 const monthStart=3;
@@ -91,7 +97,7 @@ const idFor=k=>day+":"+k;
 function resizePhoto(){const p=$("#phone");p.style.setProperty("--photo-side",p.clientHeight+"px");}
 new ResizeObserver(resizePhoto).observe($("#phone"));
 $("#wall").innerHTML=Object.entries(activities).map(([key,a])=>'<div data-photo="'+key+'" style="--col:'+a.col+';--row:'+a.row+';--crop:'+a.crop+'"><img class="photo" src="'+gridArt+'" alt=""></div>').join("");
-$("#dock").innerHTML=tabNames.map(([id,label,k])=>'<button type="button" data-view="'+id+'">'+icon(k)+label+'</button>').join("")+'<a href="https://www.figma.com/design/dM7HROVJ9chwzDD8Q3dCCs?node-id=3-276" target="_blank" rel="noreferrer" aria-label="You in Figma">'+icon("you")+'You</a>';
+$("#dock").innerHTML=tabNames.map(([id,label,k])=>'<button type="button" data-view="'+id+'">'+icon(k)+label+'</button>').join("")+(embedded?'<button type="button" data-action="outer-profile">'+icon("you")+'You</button>':'<a href="https://www.figma.com/design/dM7HROVJ9chwzDD8Q3dCCs?node-id=3-276" target="_blank" rel="noreferrer" aria-label="You in Figma">'+icon("you")+'You</a>');
 $(".close").innerHTML=icon("close");
 function greet(){
  const b=$("#bumi");clearTimeout(greetingTimer);b.classList.remove("greeting");requestAnimationFrame(()=>requestAnimationFrame(()=>b.classList.add("greeting")));
@@ -188,7 +194,10 @@ function primary(){
  showSheet(state==="open"?"Start photo":"Finish photo","Gritfit asks for a fresh camera photo that shows your "+item.name.toLowerCase()+". This preview simulates the camera step.",state==="open"?"Preview captured start":"Preview captured finish",()=>{sessionState.set(id,state==="open"?"in-progress":"done");renderActivity();});
 }
 $("#primary").addEventListener("click",primary);
-$("#bumi").addEventListener("click",()=>showSheet("Bumi","Hey, Alex. I’m here if you want to talk through this session. Your previous conversation stays available when this opens.","Back to the session",null));
+$("#bumi").addEventListener("click",()=>{
+ if(embedded){window.parent.postMessage({type:"gritfit-flow",screen:"coach"},"*");return;}
+ showSheet("Bumi","Hey, Alex. I’m here if you want to talk through this session. Your previous conversation stays available when this opens.","Back to the session",null);
+});
 $("#sheet-button").addEventListener("click",()=>{const action=sheetCallback;$("#sheet").close();action?.();});
 document.addEventListener("click",e=>{
  if(performance.now()<suppressTapUntil&&e.target.closest("#activity")){e.preventDefault();return;}
@@ -206,6 +215,7 @@ document.addEventListener("click",e=>{
  if(d.action==="previous")setActivity(current-1,true);
  if(d.action==="prev-week"||d.action==="next-week"){plannerDay=Math.max(1,Math.min(31,plannerDay+(d.action==="prev-week"?-7:7)));renderPlanner();}
  if(d.action==="close")$("#sheet").close();
+ if(d.action==="outer-profile"&&embedded)window.parent.postMessage({type:"gritfit-flow",screen:"you"},"*");
  if(d.action==="edit")showSheet("Change this session","Move only this session or edit the repeating week in My plan. Pledged edits continue to follow the agreed terms.","See my plan",()=>{plannerDay=day;changeView("planner");});
 });
 const region=$("#activity");
@@ -213,7 +223,10 @@ region.addEventListener("pointerdown",event=>{if(event.pointerType==="mouse"&&ev
 window.addEventListener("pointerup",event=>{if(!pointer||event.pointerId!==pointer.id)return;const dx=event.clientX-pointer.x,dy=event.clientY-pointer.y;pointer=null;if(view!=="activity"||Math.abs(dx)<54||Math.abs(dx)<Math.abs(dy)*1.4)return;suppressTapUntil=performance.now()+160;setActivity(current+(dx<0?1:-1));},true);
 window.addEventListener("pointercancel",()=>{pointer=null;});
 region.addEventListener("keydown",e=>{if(e.key==="ArrowRight"||e.key==="ArrowLeft"){e.preventDefault();setActivity(current+(e.key==="ArrowRight"?1:-1),true);}});
-resizePhoto();changeView("activity");
+const initialView=previewOptions.get("view");
+if(previewOptions.get("range")==="month")planMode="month";
+if(previewOptions.get("filter")==="pledged")filter="pledged";
+resizePhoto();changeView(tabNames.some(([id])=>id===initialView)?initialView:"activity");
 </script>
 </body>
 </html>
