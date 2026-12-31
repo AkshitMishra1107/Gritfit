@@ -168,6 +168,70 @@ class ConnectedRoutines(unittest.TestCase):
         self.assertEqual(len(result['drafts']),2);self.assertEqual(self.s['routines'],[])
         self.assertEqual(result['drafts'][0]['slots'][0]['start'],'17:00')
         self.assertTrue(result['drafts'][1]['flexible'])
+
+    def test_spoken_week_asks_meridiem_and_preserves_flexible_target(self):
+        description = 'Gym Monday, Wednesday and Friday at half past five. I also walk three times a week.'
+        result = self.call('/v8/parse-plan', {'text':description, 'timezone':'Asia/Kolkata'})
+        gym, walk = result['drafts']
+        self.assertEqual(result['source_text'], description)
+        self.assertEqual(gym['days'], [0,2,4])
+        self.assertEqual(gym['time_options'], [{'start':'05:30','end':None}, {'start':'17:30','end':None}])
+        self.assertEqual(gym['slots'], [])
+        self.assertCountEqual(gym['missing_fields'], ['meridiem','end'])
+        self.assertEqual(walk['weekly_target'], 3)
+        self.assertTrue(walk['flexible'])
+        self.assertEqual(walk['timezone'], 'Asia/Kolkata')
+        self.assertEqual(self.s['routines'], [])
+
+    def test_weekday_range_and_unambiguous_duration_are_preserved(self):
+        result = self.call('/v8/parse-plan', {'text':'Yoga Tuesday to Friday at quarter to noon for 45 minutes. Run Sunday from 11 a.m. to 1 p.m.'})
+        yoga, running = result['drafts']
+        self.assertEqual(yoga['name'], 'Yoga')
+        self.assertEqual(yoga['slots'], [{'day':d, 'start':'11:45', 'end':'12:30'} for d in [1,2,3,4]])
+        self.assertEqual(running['slots'], [{'day':6, 'start':'11:00', 'end':'13:00'}])
+        self.assertEqual(running['duration_minutes'], 120)
+
+    def test_week_parser_keeps_unsupported_values_for_manual_review(self):
+        result = self.call('/v8/parse-plan', {'text':'Swim after work. Gym Tuesday at 17:30 and Wednesday at 18:00. I don’t run on Sunday.'})
+        gym, = result['drafts']
+        self.assertEqual(gym['days'], [1,2])
+        self.assertEqual(gym['slots'], [])
+        self.assertIn('timing', gym['missing_fields'])
+        self.assertCountEqual(result['unparsed'], ['Swim after work', 'I don’t run on Sunday'])
+
+    def test_save_week_creates_repeating_slots_and_flexible_goal_once(self):
+        request = {'idempotency_key':'first-week', 'routines':[
+            {'name':'Gym', 'activity':'gym', 'timezone':'UTC',
+             'slots':[{'day':d, 'start':'17:30', 'end':'18:30'} for d in [0,2,4]]},
+            {'name':'Walk', 'activity':'walk', 'timezone':'UTC', 'flexible':True, 'weekly_target':3},
+        ]}
+        saved = self.call('/v8/routines/batch', request)
+        repeated = self.call('/v8/routines/batch', request)
+        self.assertEqual(saved['saved_routine_ids'], repeated['saved_routine_ids'])
+        self.assertNotIn('weekly_plan_receipts', repeated['state'])
+        self.assertNotIn('weekly_plan_receipts', self.call('/v8/export')['state'])
+        gym, walk = self.s['routines']
+        self.assertEqual(walk['weekly_target'], 3)
+        dates = [x['opens_at'][:10] for x in self.s['sessions'] if x['routine_id']==gym['id']]
+        self.assertEqual(dates[:6], ['2027-01-04','2027-01-06','2027-01-08','2027-01-11','2027-01-13','2027-01-15'])
+        self.assertFalse(any(x['routine_id']==walk['id'] for x in self.s['sessions']))
+        edited = deepcopy(request)
+        edited['routines'][1]['weekly_target'] = 5
+        with self.assertRaises(DomainError):
+            self.call('/v8/routines/batch', edited)
+        self.assertEqual(len(self.s['routines']), 2)
+
+    def test_save_week_rolls_back_all_entries_for_conflicts_or_pledges(self):
+        gym = {'name':'Gym', 'activity':'gym', 'timezone':'UTC', 'slots':[{'day':0,'start':'17:30','end':'18:30'}]}
+        walk = {'name':'Walk', 'activity':'walk', 'timezone':'UTC', 'slots':[{'day':0,'start':'18:00','end':'19:00'}]}
+        for problem in (walk, {**walk, 'mode':'pledged'}):
+            with self.assertRaises(DomainError):
+                self.call('/v8/routines/batch', {'idempotency_key':'new-week','routines':[gym, problem]})
+            self.assertEqual(self.s['routines'], [])
+            self.assertEqual(self.s['sessions'], [])
+            self.assertEqual(self.s['changes'], [])
+            self.assertFalse(self.s.get('weekly_plan_receipts'))
+
     def test_speech_values(self):
         self.assertEqual(v8.number_words(125000),'one lakh twenty five thousand')
         self.assertEqual(v8.spoken_time(datetime(2027,1,1,17,5)),'five oh five in the evening')

@@ -5,6 +5,7 @@ No provider, networking, image storage or payment execution lives here.
 """
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone, date
+from hashlib import sha256
 import json
 import re
 import secrets
@@ -413,6 +414,7 @@ def body(w, now):
         g.pop('challenges', None)
         if g.get('pending_amendment'):g['pending_amendment'].pop('challenges',None)
     public.pop('receipts', None)
+    public.pop('weekly_plan_receipts', None)
     public.pop('photo_receipts', None)
     public.pop('drafts', None)
     public.pop('coach_checkins', None)
@@ -474,6 +476,36 @@ def routine(s, p, now):
         r.update(id=uid(),archived=False,agreement_id=None,created_at=iso(now))
         s['routines'].append(r)
     log(s,'routine.saved',r['id'],now)
+
+
+def save_personal_week(s, p, now):
+    entries = p.get('routines')
+    if not isinstance(entries, list) or not 1 <= len(entries) <= 12:
+        raise DomainError('Review between one and twelve activities before saving your week.')
+    if any(not isinstance(entry, dict) or entry.get('id') or entry.get('mode', 'personal') != 'personal' for entry in entries):
+        raise DomainError('A new week can save personal activities only. Manage existing routines and pledges separately.')
+
+    token = p.get('idempotency_key')
+    if token is not None and (not isinstance(token, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,100}', token)):
+        raise DomainError('Start the weekly review again and check your changes before saving.')
+    signature = sha256(json.dumps(entries, sort_keys=True, separators=(',', ':'), ensure_ascii=True).encode()).hexdigest() if token else None
+    receipt = s.get('weekly_plan_receipts', {}).get(token) if token else None
+    if receipt:
+        if receipt['signature'] != signature:
+            raise DomainError('This review has already been saved. Start a new review to make changes.')
+        return receipt['routine_ids']
+
+    trial = deepcopy(s)
+    created = []
+    for entry in entries:
+        routine(trial, entry, now)
+        created.append(trial['routines'][-1]['id'])
+    # Generate on the copy so cross-routine conflicts cannot leave a partial week.
+    generate(trial, now)
+    if token:
+        trial.setdefault('weekly_plan_receipts', {})[token] = {'signature': signature, 'routine_ids': created}
+    s.update(trial)
+    return created
 
 
 def conflict(s, session, start, end):
@@ -1403,7 +1435,7 @@ def safe_backup_state(s):
         elif isinstance(value,list):
             for child in value:collect(child)
     collect(s)
-    forbidden={'challenge','challenges','code','pending_request','sms_capability','photo_receipts','receipts','drafts','private_insight','coach_checkins',
+    forbidden={'challenge','challenges','code','pending_request','sms_capability','photo_receipts','receipts','weekly_plan_receipts','drafts','private_insight','coach_checkins',
                'receipt_id','personal_photo_pending','personal_photo_keep_completion','photo_expires_at'}
     def clean(value):
         if isinstance(value,dict):return {key:clean(item) for key,item in value.items() if key not in forbidden}
@@ -1663,36 +1695,195 @@ def outside_quiet_hours(at,preferences,tz):
     return datetime.combine(day,datetime.strptime(end,'%H:%M').time(),ZoneInfo(tz)).astimezone(timezone.utc)
 
 
-def parse_plan(p,now):
-    words=text(p.get('text'),1,2000);low=words.lower();drafts=[];questions=[]
-    known=[('gym','gym'),('strength','gym'),('yoga','home'),('home workout','home'),('walk','walk'),('run','run')]
-    found=[]
-    for word,activity in known:
-        match=re.search(r'\b'+re.escape(word)+r'(?:ing)?\b',low)
-        if match and activity not in [x[1] for x in found]:found.append((match.start(),activity))
-    found.sort()
-    daynames=['mon','tue','wed','thu','fri','sat','sun']
-    for index,(pos,activity) in enumerate(found):
-        part=low[pos:found[index+1][0] if index+1<len(found) else len(low)]
-        flexible=any(x in part for x in ('whenever','flexible','when i can','when possible'))
-        selected=[i for i,d in enumerate(daynames) if re.search(r'\b'+d+r'\w*',part)]
-        if 'every day' in part or 'daily' in part:selected=list(range(7))
-        pledged=bool(re.search(r'\bpledge\b',part)) and not any(x in part for x in ('no pledge','not pledged','without pledge','personal')) and not flexible
-        time_match=re.search(r'\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:to|till|until|-)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?',part)
-        start=end=None
-        if time_match:
-            pm='evening' in part or 'afternoon' in part or time_match[3]=='pm' or time_match[6]=='pm'
-            am='morning' in part or time_match[3]=='am' or time_match[6]=='am'
-            if not pm and not am:questions.append('For '+activity+', is that morning or evening?')
+WEEK_ACTIVITIES = {
+    'gym': r'gym|strength(?: training)?|weightlifting',
+    'home': r'home workouts?|yoga|pilates',
+    'walk': r'walks?|walking',
+    'run': r'runs?|running|jog(?:ging|s)?',
+}
+WEEK_ACTIVITY_RE = re.compile(r'\b(?:' + '|'.join(f'(?P<{key}>{pattern})' for key, pattern in WEEK_ACTIVITIES.items()) + r')\b', re.IGNORECASE)
+WEEK_DAY_RE = re.compile(r'\b(mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)s?\b')
+WEEK_DAY_KEYS = ('mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun')
+WEEK_NUMBERS = {
+    word: n for n, word in enumerate('one two three four five six seven eight nine ten eleven twelve'.split(), 1)
+}
+WEEK_HOUR = r'(?:\d{1,2}|' + '|'.join(WEEK_NUMBERS) + r')'
+WEEK_MERIDIEM = r'(?:[ap]\.?m\.?)'
+WEEK_SPOKEN_CLOCK = rf'(?:half past |quarter past |quarter to )(?:noon|midnight|{WEEK_HOUR})(?:\s*{WEEK_MERIDIEM})?'
+WEEK_CLOCK = rf'(?:{WEEK_SPOKEN_CLOCK}|noon|midnight|{WEEK_HOUR}(?:[:.]\d{{2}}| \d{{2}})?(?:\s*{WEEK_MERIDIEM})?)'
+WEEK_RANGE_RE = re.compile(rf'\b({WEEK_CLOCK})(?!\w)\s*(?:to\b|till\b|until\b|[-–—])\s*\b({WEEK_CLOCK})(?!\w)')
+WEEK_SINGLE_RE = re.compile(rf'\b(?:at\s+({WEEK_CLOCK})(?!\w)|({WEEK_SPOKEN_CLOCK}|noon|midnight|{WEEK_HOUR}(?:[:.]\d{{2}}(?:\s*{WEEK_MERIDIEM})?|\s+\d{{2}}\s*{WEEK_MERIDIEM}|\s*{WEEK_MERIDIEM}))\b)')
+WEEK_DURATION_RE = re.compile(r'\bfor\s+(half an hour|an hour|(?:\d+|' + '|'.join(WEEK_NUMBERS) + r')\s+(?:minutes?|mins?|hours?|hrs?))\b')
+WEEK_COUNT_RE = re.compile(r'\b(once|twice|(?:\d+|' + '|'.join(WEEK_NUMBERS) + r')\s+times?)\s+(?:a week|per week|each week|weekly)\b')
+WEEK_NEGATION_RE = re.compile(r"\b(?:skip|cancel|never|don['’]t|won['’]t|not|cannot|can['’]t|no)(?:\s+(?:want to|do|go to|the))?\s*$", re.IGNORECASE)
+
+
+def week_number(value):
+    return int(value) if value.isdigit() else WEEK_NUMBERS[value]
+
+
+def week_days(phrase):
+    matches = list(WEEK_DAY_RE.finditer(phrase))
+    selected = {WEEK_DAY_KEYS.index(match[1][:3]) for match in matches}
+    for first, last in zip(matches, matches[1:]):
+        if re.fullmatch(r'\s*(?:to|through|[-–—])\s*', phrase[first.end():last.start()]):
+            start = WEEK_DAY_KEYS.index(first[1][:3])
+            end = WEEK_DAY_KEYS.index(last[1][:3])
+            selected.update((start + offset) % 7 for offset in range((end - start) % 7 + 1))
+    if re.search(r'\b(?:every day|daily)\b', phrase):
+        selected.update(range(7))
+    if re.search(r'\bweekdays\b', phrase):
+        selected.update(range(5))
+    if re.search(r'\bweekends?\b', phrase):
+        selected.update((5, 6))
+    return sorted(selected)
+
+
+def week_clock_choices(raw, phase=None):
+    anchor = re.fullmatch(r'(?:(half past|quarter past|quarter to) )?(noon|midnight)', raw)
+    offset_for = {None: 0, 'half past': 30, 'quarter past': 15, 'quarter to': -15}
+    if anchor:
+        return [((720 if anchor[2] == 'noon' else 0) + offset_for[anchor[1]]) % 1440]
+    parts = re.fullmatch(rf'(?:(half past|quarter past|quarter to) )?({WEEK_HOUR})(?:[:.](\d{{2}})| (\d{{2}}))?(?:\s*({WEEK_MERIDIEM}))?', raw)
+    if not parts:
+        return []
+    spoken, hour_text, clock_minutes, spoken_minutes, meridiem = parts.groups()
+    hour = week_number(hour_text)
+    minute = int(clock_minutes or spoken_minutes or 0)
+    part = meridiem[0] if meridiem else phase
+    offset = offset_for[spoken]
+    if minute >= 60 or hour >= 24 or (spoken and minute):
+        return []
+    if not 1 <= hour <= 12:
+        return [(hour * 60 + minute + offset) % 1440] if not meridiem else []
+    if not meridiem and phase is None and clock_minutes and hour_text.startswith('0'):
+        return [hour * 60 + minute + offset]
+    choices = [0, 12] if part is None else [12 if part == 'p' else 0]
+    return sorted({((hour % 12 + half) * 60 + minute + offset) % 1440 for half in choices})
+
+
+def week_timing(phrase):
+    intervals = [match for match in WEEK_RANGE_RE.finditer(phrase)
+                 if not re.match(r'\s+(?:times?|days?|minutes?|hours?)\b', phrase[match.end():])]
+    rest = WEEK_RANGE_RE.sub(' ', phrase) if intervals else phrase
+    # Remove a length and a target before trying to find isolated clock values.
+    rest = WEEK_COUNT_RE.sub(' ', WEEK_DURATION_RE.sub(' ', rest))
+    singles = [match[1] or match[2] for match in WEEK_SINGLE_RE.finditer(rest)]
+    if len(intervals) + len(singles) > 1:
+        return [], None, True
+
+    phase_values = set(re.findall(r'\b(morning|afternoon|evening)\b', phrase))
+    phases = {'a' if phase == 'morning' else 'p' for phase in phase_values}
+    phase = next(iter(phases)) if len(phases) == 1 else None
+    duration_match = WEEK_DURATION_RE.search(phrase)
+    duration = None
+    if duration_match:
+        length = duration_match[1]
+        if length in {'half an hour', 'an hour'}:
+            duration = 30 if length.startswith('half') else 60
+        else:
+            amount, unit = length.split()
+            duration = week_number(amount) * (60 if unit.startswith(('hour', 'hr')) else 1)
+        if not 0 < duration < 1440:
+            return [], None, True
+
+    if intervals:
+        left, right = intervals[0].groups()
+        starts, ends = week_clock_choices(left, phase), week_clock_choices(right, phase)
+        pairs = [(start, end) for start in starts for end in ends if start != end]
+        if not pairs or (len(starts) > 1 and starts == ends):
+            return [], duration, True
+        shortest = min((end - start) % 1440 for start, end in pairs)
+        if duration is not None and duration != shortest:
+            return [], None, True
+        return sorted(pair for pair in pairs if (pair[1] - pair[0]) % 1440 == shortest), shortest, False
+    if singles:
+        starts = week_clock_choices(singles[0].rstrip('.'), phase)
+        return [(start, (start + duration) % 1440 if duration else None) for start in starts], duration, not starts
+    return [], duration, False
+
+
+def week_time(value):
+    return None if value is None else f'{value // 60:02}:{value % 60:02}'
+
+
+def plan_activity_draft(activity, label, source, timezone_name):
+    phrase = source.lower()
+    name = label.capitalize() if activity in {'gym', 'home'} else activity.title()
+    selected = week_days(phrase)
+    timing, duration, needs_review = week_timing(phrase)
+    count = WEEK_COUNT_RE.search(phrase)
+    target = (1 if count[1] == 'once' else 2 if count[1] == 'twice' else week_number(count[1].split()[0])) if count else None
+    flexible = bool(re.search(r'\b(?:whenever|flexible|when(?:ever)? i can|when possible|any time)\b', phrase)) or (target is not None and not selected and not timing)
+    pledged = (not flexible and bool(re.search(r'\bpledged?\b', phrase))
+               and not re.search(r'\b(?:no pledge|not pledged?|without(?: a)? pledge|personal)\b', phrase))
+    one_off = any(re.search(r'\b(?:this|next)\s*$', phrase[:match.start()]) for match in WEEK_DAY_RE.finditer(phrase))
+    frequency_conflict = one_off or bool(re.search(r'\b(?:every other|alternate|alternating|once a month|times a month|this week only|next week only|except|instead of)\b', phrase))
+    alternatives = bool(re.search(r'\bor\b', phrase) and (len(selected) > 1 or timing))
+    # A repeating slot must have one agreed time; keep alternatives and exceptions open for manual review.
+    manual_timing = needs_review or frequency_conflict or alternatives or bool(flexible and (selected or timing))
+    missing, questions = [], []
+    if manual_timing:
+        missing.append('timing')
+        questions.append(f'Check the timing for {name} in the planner.')
+    if target is not None and not 1 <= target <= 21:
+        target = None
+        missing.append('weekly_target')
+        questions.append(f'Choose between one and twenty-one activities per week for {name}.')
+    start = end = None
+    options = []
+    if not flexible:
+        if not selected:
+            missing.append('days')
+            questions.append(f'Which days should {name} repeat?')
+        if not manual_timing:
+            if len(timing) > 1:
+                missing.append('meridiem')
+                options = [{'start': week_time(a), 'end': week_time(b)} for a, b in timing]
+                questions.append(f'For {name}, is that in the morning or evening?')
+            elif timing:
+                start, end = map(week_time, timing[0])
             else:
-                h1=int(time_match[1]);h2=int(time_match[4]);m1=int(time_match[2] or 0);m2=int(time_match[5] or 0)
-                if 1<=h1<=12 and 1<=h2<=12 and m1<60 and m2<60:
-                    start=f'{h1%12+(12 if pm else 0):02}:{m1:02}';end=f'{h2%12+(12 if pm else 0):02}:{m2:02}'
-        if not flexible and not selected:questions.append('Which days should '+activity+' be scheduled?')
-        if not flexible and (not start or not end):questions.append('Choose a start and end time for '+activity+'.')
-        drafts.append({'name':activity.title(),'activity':activity,'mode':'pledged' if pledged else 'personal','flexible':flexible,'goal':'','reason':'','timezone':p.get('timezone','UTC'),'slots':[{'day':d,'start':start,'end':end} for d in selected] if start and end else [],'verification':'photo'})
-    if not found:questions.append('Which activity would you like to plan? Try gym, home workout, walking or running, or use the activity form.')
-    return {'drafts':drafts,'questions':list(dict.fromkeys(questions)),'understanding':'Common activity/day/time phrases only. Review and confirm each draft before saving.'}
+                missing.append('start')
+                questions.append(f'Choose a start time for {name}.')
+            if not end and not any(option['end'] for option in options):
+                missing.append('end')
+                questions.append(f'Choose how long to allow for {name}.')
+    return {
+        'name': name, 'activity': activity, 'mode': 'pledged' if pledged else 'personal',
+        'flexible': flexible, 'goal': '', 'reason': '', 'timezone': timezone_name, 'verification': 'photo',
+        'slots': [{'day': day, 'start': start, 'end': end} for day in selected] if start and end else [],
+        'days': selected, 'start': start, 'end': end, 'time_options': options, 'duration_minutes': duration,
+        'weekly_target': target, 'missing_fields': missing, 'source_text': source,
+    }, questions
+
+
+def parse_plan(p, now):
+    words = text(p.get('text'), 1, 2000)
+    drafts, questions, unparsed = [], [], []
+    sentences = re.split(r'(?<![aApP]\.[mM])[.!?](?=\s|$)|[;\n]+', words)
+    for sentence in sentences:
+        activities = list(WEEK_ACTIVITY_RE.finditer(sentence))
+        if not activities and sentence.strip():
+            unparsed.append(sentence.strip())
+        for index, match in enumerate(activities):
+            start = 0 if not index else match.start()
+            stop = activities[index + 1].start() if index + 1 < len(activities) else len(sentence)
+            source = sentence[start:stop].strip(' ,.')
+            prefix = sentence[activities[index - 1].end() if index else 0:match.start()]
+            negation = WEEK_NEGATION_RE.search(prefix)
+            if negation:
+                if index:
+                    source = negation[0] + source
+                unparsed.append(source)
+                continue
+            draft, prompts = plan_activity_draft(match.lastgroup, match[0], source, p.get('timezone', 'UTC'))
+            drafts.append(draft)
+            questions.extend(prompts)
+    if unparsed or not drafts:
+        questions.append('Add anything we did not understand in the activity planner.')
+    return {'drafts': drafts, 'questions': list(dict.fromkeys(questions)), 'source_text': words, 'unparsed': unparsed,
+            'understanding': 'Check the repeating days, times and flexible goals before saving.'}
 
 
 def dispatch(w,request,now):
@@ -1720,6 +1911,9 @@ def dispatch(w,request,now):
                  'until_date':p.get('until_date'),'summary':str(len(affected))+' dated sessions would change protected-rest status. No change has been saved.'}
         return {**body(w,now),'preview':preview}
     if path=='/v8/routines' and method=='POST':routine(s,p,now)
+    elif path=='/v8/routines/batch' and method=='POST':
+        identifiers=save_personal_week(s,p,now)
+        return {**body(w,now),'saved_routine_ids':identifiers}
     elif path=='/v8/parse-plan' and method=='POST':return {**body(w,now),**parse_plan(p,now)}
     elif path=='/v8/routines/archive' and method=='POST':
         r=find(s['routines'],p.get('routine_id'));r['archived']=True
