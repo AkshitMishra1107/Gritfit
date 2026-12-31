@@ -1,6 +1,6 @@
 # Iteration 015 — Gritfit redesign proposal
 
-The [interactive preview](iteration-015-ui-preview.html) shows the four proposed tabs and the scheduling and coach journeys using example data. This is a review checkpoint. Implementation starts after the owner has reviewed the flow.
+The [interactive preview](iteration-015-ui-preview.html) shows the four proposed tabs and the scheduling and coach journeys using example data. This revision gives Bumi a standalone treatment and moves the screen hierarchy to bigger, stronger type. Implementation starts after the owner has reviewed the flow.
 
 ## What the current app makes difficult
 
@@ -14,8 +14,8 @@ The [interactive preview](iteration-015-ui-preview.html) shows the four proposed
 ## The weekly plan is the onboarding
 
 1. Enter a name and pick a first activity such as Gym or Walk, or give an activity your own name. The first activity is personal by default and saves locally.
-2. Pick **Set days** or **Flexible**. Set days shows seven weekday buttons. Flexible offers an optional count per week and Quick Done for separate sessions, including deliberate additional logs on the same day.
-3. For set days, choose a start time and duration once. A compact summary shows the days, start and end time as you edit. **Different times** reveals overrides only for the chosen days. A second slot on the same day is available in the week editor. Let users see and confirm all selected days and times before saving.
+2. Pick **Set days** or **Flexible**. Set days shows seven weekday buttons. Flexible offers an optional count per week and Quick Done for separate sessions, including deliberate additional logs on the same day. Choosing a common activity fills its name, and **Custom** opens the name field.
+3. For set days, choose a start time and duration once. A live summary shows the days, start and end time as you edit. **Different times** reveals overrides only for the chosen days. A second slot on the same day is available in the proposed production week editor. Let users see and confirm all selected days and times before saving.
 4. Save and land on Today. Offer reminders when people want a reminder. A pledge starts from a saved scheduled routine. The amount per additional miss, shared or separate allowance, recipient, camera or agreed fallback, and friend acceptance stay in that flow.
 
 In My plan, **Edit week** opens the same builder with saved values. Tapping a scheduled occurrence offers **Move this session** and **Change weekly schedule**. Show the effective date and affected sessions before applying a repeating edit. Where fresh friend acceptance is needed, show **Proposal pending** and the terms that currently apply. Changes must preserve settled results and original pledge periods. Test far-future edits and time-zone changes before release.
@@ -24,7 +24,7 @@ In My plan, **Edit week** opens the same builder with saved values. Tapping a sc
 
 - Give the next actionable activity one primary button. Personal sessions expose Quick Done when eligible. Pledged sessions keep their agreed camera or friend confirmation route. They retain the same underlying session identity through moves, photo retries, and coach conversations.
 - Show a compact date strip with a shallow arc and a usable straight layout for reduced motion. Switching dates updates the plan without switching tabs. Keep the current date easy to return to.
-- Bumi appears beside the day's plan in a small outdoor scene. He walks for a short distance, greets once and settles into a gentle idle. On touch, a nudge or tap gets a small reaction and expands into the same conversation with previous messages and any unsent draft. Give the character a screen-reader label and a large touch target. Keep a compact coach control in the header as a second entry point.
+- Bumi stands on the Today canvas under the day's plan. The full transparent character has a small shadow under his feet. He walks briefly or greets once and settles into a gentle idle. On touch, a nudge or tap gets a small reaction and expands into the same conversation with previous messages and any unsent draft. On a phone this is a full-height sheet with the microphone and composer in reach. Give Bumi a screen-reader label and a large touch target. Keep a compact coach control in the header as a second entry point.
 - A first greeting can speak when enabled. Muting, quiet hours, interruptions and reduced motion still apply. The microphone starts only from the conversation's microphone control. Stopping or closing interrupts playback and recording. A typed reply remains available when speaking is inconvenient.
 - After the agreed ten-minute buffer, a missed-session check-in can open full screen while the app is in use. Ask what happened and offer **Later today**, **Another day**, **I missed it**, and **I feel unwell**. Do not make a financial decision from the greeting, a transcript or a screen-use reflection. Health details stay private and protected sessions do not send related friend messages. Keep the existing delay and cancellation period for applicable friend messages, including ambiguous proof reviews.
 
@@ -37,7 +37,7 @@ In My plan, **Edit week** opens the same builder with saved values. Tapping a sc
 
 ## Visual direction and checks
 
-Use warm off-white, dark olive ink, deep terracotta for actions, and muted greens for positive activity. Give labels, cards and spacing the same visual hierarchy across all four screens. Keep a low floating tab bar with an active label and icon. Use a short shared transition into the coach and quieter movement elsewhere. Support dark mode, enlarged text, reduced motion and keyboard or screen-reader alternatives. Use 48 dp touch targets, usable contrast, visible focus, and tested layouts at 360 and 390 pixels. Keep fonts and required assets local in the app.
+Use a white canvas, near-black headings, neutral separators, deep orange for active actions and muted greens for personal activity levels. Set the main screen titles around 36–40 dp with strong weight. Set activity titles around 22–24 dp and primary action labels around 14–15 dp. Let each screen lead with one main element, such as the next session on Today or completed activities on Progress. Keep a low floating tab bar with an active label and icon. Use a short shared transition into the coach and quieter movement elsewhere. Support dark mode, enlarged text, reduced motion and keyboard or screen-reader alternatives. Use 48 dp touch targets, usable contrast, visible focus, and tested layouts at 360 and 390 pixels. Keep fonts and required assets local in the app.
 
 Before implementation sign-off, walk through a first weekly routine, a flexible routine, a schedule exception, an accepted pledge edit, the monthly filter and a recovery conversation. Measure whether the first scheduled routine can be saved with one time entry and whether Bumi and the day's action remain visible without a scroll at ordinary text size. Verify no removal of camera-only evidence, temporary photo handling, SMS controls, agreement confirmation, rest or offline tracking during implementation.
 
