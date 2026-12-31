@@ -32,15 +32,22 @@ internal class GnaniRecorder(private val context:Context,private val event:(JSON
     @Synchronized fun start(token:Long) {
         check(capture==null){"Finish the current recording first."}
         check(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED){"Microphone permission is required for talking."}
-        check(audioManager.requestAudioFocus(focus)==AudioManager.AUDIOFOCUS_REQUEST_GRANTED){"Another app is using audio. Try again when it finishes."}
-        val minimum=AudioRecord.getMinBufferSize(16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT)
-        check(minimum>0){"This phone cannot record at the required sample rate."}
-        val audio=AudioRecord.Builder().setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
+        val audio=RecordingStartPolicy.start(
+            acquire={audioManager.requestAudioFocus(focus)==AudioManager.AUDIOFOCUS_REQUEST_GRANTED},
+            create={
+                val minimum=AudioRecord.getMinBufferSize(16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT)
+                check(minimum>0){"This phone cannot record at the required sample rate."}
+                AudioRecord.Builder().setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
             .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(16000).setChannelMask(AudioFormat.CHANNEL_IN_MONO).build())
-            .setBufferSizeInBytes(maxOf(minimum,6400)).build()
+                    .setBufferSizeInBytes(maxOf(minimum,6400)).build()
+            },
+            begin={record ->
+                check(record.state==AudioRecord.STATE_INITIALIZED){"The microphone could not start."}
+                record.startRecording()
+                check(record.recordingState==AudioRecord.RECORDSTATE_RECORDING){"The microphone did not begin recording."}
+            },release={it.release()},abandon={audioManager.abandonAudioFocusRequest(focus)})
         val current=Capture(audio,token)
-        try { check(audio.state==AudioRecord.STATE_INITIALIZED){"The microphone could not start."};audio.startRecording();capture=current }
-        catch(e:Exception) { audio.release();audioManager.abandonAudioFocusRequest(focus);throw e }
+        capture=current
         event(JSONObject().put("status","listening").put("provider","gnani").put("source","stt").put("maximum_seconds",GnaniPolicy.RECORD_SECONDS))
         executor.execute {
             val pcm=ByteArray(16000*2*GnaniPolicy.RECORD_SECONDS)
