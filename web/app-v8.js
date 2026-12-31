@@ -532,7 +532,16 @@
     if(!coachOpen)return;
     const log=$("#g8-coach-log"),items=(S().conversation||{}).messages||[];
     const stick=log.scrollHeight-log.scrollTop-log.clientHeight<55;
-    const existing=new Set(Array.from(log.children).map(n=>n.dataset.mid));
+    const retained=new Map(items.map((item,i)=>[item.id||String(i),item]));
+    const existing=new Set();
+    for(const node of Array.from(log.children)){
+      const mid=node.dataset.mid;
+      if(mid===undefined)continue;
+      const message=retained.get(mid);
+      if(!message){node.remove();continue;}
+      if(message.private_insight?.kind!=="screen_usage")node.querySelector(".g8-private-insight")?.remove();
+      existing.add(mid);
+    }
     items.forEach((m,i)=>{const mid=m.id||String(i);if(existing.has(mid))return;const node=document.createElement("div");node.className="g8-bubble "+(m.role==="user"?"mine":"");node.dataset.mid=mid;node.textContent=m.text||m.body||"";if(m.role!=="user"){const provider=document.createElement("span");provider.className="g8-bubble-provider";provider.textContent=providerName(m.provider);node.appendChild(provider);if(m.private_insight&&m.private_insight.kind==="screen_usage"){const insight=m.private_insight,card=document.createElement("aside");card.className="g8-private-insight";card.setAttribute("aria-label","Private timing reflection");const title=document.createElement("strong");title.textContent="Private timing context";card.appendChild(title);const description=document.createElement("p");description.textContent=(insight.state==="available"?String(insight.minutes)+" minutes in selected apps during this "+String(insight.window_minutes)+" minute planned window. ":"")+String(insight.notice||"A complete usage summary is unavailable for this window.");card.appendChild(description);const privacy=document.createElement("small");privacy.textContent="Kept on this phone. This is timing context, not an accusation or a money rule. Summary retention: "+String(insight.retention_days||7)+" days.";card.appendChild(privacy);node.appendChild(card);}}log.appendChild(node);});
     if(stick)log.scrollTop=log.scrollHeight;
     const p=(S().conversation||{}).proposal;
