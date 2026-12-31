@@ -1449,6 +1449,23 @@ def imported_evidence(raw,now):
     return result
 
 
+def imported_accountability_history(migration,current,key,allowed_keys):
+    history=migration.get(key+'_history',[]) if isinstance(migration,dict) else []
+    if not isinstance(history,list) or len(history)>20000:raise DomainError('Invalid backed-up '+key+' history.')
+    records={}
+    for raw in [*history,*current]:
+        if not isinstance(raw,dict):raise DomainError('Invalid backed-up '+key+' entry.')
+        identifier=text(raw.get('id'),1,80)
+        record={field:value for field,value in raw.items() if field in allowed_keys and (value is None or isinstance(value,(str,int)))}
+        if key=='agreement':
+            routine_ids=raw.get('routine_ids')
+            if isinstance(routine_ids,list):record['routine_ids']=[value for value in routine_ids if isinstance(value,str)]
+            record.update(recipient_status='pending',status='imported_history')
+        records[identifier]={**record,'id':identifier}
+    if len(records)>20000:raise DomainError('Oversized backed-up '+key+' history.')
+    return list(records.values())
+
+
 def restore(w,backup,now):
     if not isinstance(backup,dict) or backup.get('format')!=FORMAT or not isinstance(backup.get('state'),dict):raise DomainError('Choose a Gritfit routine backup.')
     source=backup['state']
@@ -1551,12 +1568,10 @@ def restore(w,backup,now):
         identifier=text(raw.get('id'),1,80)
         if identifier in agreement_ids:raise DomainError('Duplicate agreement identifier in backup.')
         agreement_ids.add(identifier)
-    clean['migration']['agreement_history']=[{k:deepcopy(v) for k,v in raw.items() if k in safe_group_keys} for raw in source['agreements']]
-    for g in clean['migration']['agreement_history']:
-        g.pop('challenges',None);g.pop('challenge',None)
-        g.update(recipient_status='pending',status='imported_history')
+    migration=source.get('migration')
+    clean['migration']['agreement_history']=imported_accountability_history(migration,source['agreements'],'agreement',safe_group_keys)
     safe_ledger_keys={'id','agreement_id','session_id','type','amount_rupees','period','status','created_at','version','position','period_total'}
-    clean['migration']['ledger_history']=[{k:deepcopy(v) for k,v in raw.items() if k in safe_ledger_keys} for raw in source['ledger'] if isinstance(raw,dict)]
+    clean['migration']['ledger_history']=imported_accountability_history(migration,source['ledger'],'ledger',safe_ledger_keys)
     messages=source.get('conversation',{}).get('messages',[]) if isinstance(source.get('conversation',{}),dict) else []
     if not isinstance(messages,list) or len(messages)>300:raise DomainError('Invalid conversation history.')
     for item in messages:

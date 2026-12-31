@@ -76,6 +76,27 @@ class FeatureCompletion(unittest.TestCase):
         self.assertFalse(self.s['preferences']['celebrations_enabled'])
         self.assertFalse(self.s['preferences']['reduced_motion'])
 
+    def test_repeated_backup_restore_preserves_pledge_history_without_reactivating_it(self):
+        rid = self.routine(mode='pledged')
+        agreement_id = self.group(rid)
+        self.now += timedelta(days=1)
+        self.refresh()
+        entry = self.s['ledger'][0]
+        self.assertEqual(500, entry['amount_rupees'])
+
+        for _ in range(2):
+            self.ok('/v8/import', {'backup': self.ok('/v8/export')})
+            agreements = self.s['migration']['agreement_history']
+            ledger = self.s['migration']['ledger_history']
+            self.assertEqual([agreement_id], [item['id'] for item in agreements])
+            self.assertEqual('imported_history', agreements[0]['status'])
+            self.assertEqual('pending', agreements[0]['recipient_status'])
+            self.assertEqual([entry['id']], [item['id'] for item in ledger])
+            self.assertEqual(500, ledger[0]['amount_rupees'])
+            self.assertEqual([], self.s['agreements'])
+            self.assertEqual([], self.s['ledger'])
+            self.assertEqual([], self.s['outbox'])
+
     def test_usage_is_consent_exact_window_complete_local_metadata_only(self):
         _, sid, payload = self.usage_fixture()
         self.assertEqual(400, self.call('/device/usage', payload, native=True)['status'])
