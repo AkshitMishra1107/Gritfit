@@ -130,6 +130,7 @@ async function verifyGnaniContract(page,call,sessionId,checks){
  const delta=async(index,text,wrongClient=false,wrongRequest=false)=>page.evaluate(({index,text,wrongClient,wrongRequest})=>{const t=window.__coachTurns[index];window.dispatchEvent(new CustomEvent('gritfit:speech',{detail:{source:'coach',status:'delta',request_id:wrongRequest?'stale-provider':t.id,client_turn_id:wrongClient?'stale-client':t.values.client_turn_id,text}}));},{index,text,wrongClient,wrongRequest});
  const complete=async(index,text,mode='gnani')=>page.evaluate(({index,text,mode})=>{const t=window.__coachTurns[index],body=JSON.parse(JSON.stringify(window.__coachFixture));body.state.preferences.voice_style='energetic';body.state.conversation.messages.push({id:'test-user-'+index,role:'user',text:t.values.text},{id:'test-reply-'+index,role:'coach',text,provider:mode,voice_style:'warm'});body.state.conversation.proposal=null;body.coach_mode=mode;body.coach_notice=mode==='offline'?'GnaniAI is unavailable. This reply is from Offline coach.':'';t.resolve({status:200,body});},{index,text,mode});
  await open();
+ await page.getByRole('button',{name:'Quick panel',exact:true}).click();
  await page.locator('#g8-coach-log').evaluate(n=>n.dataset.keep='same-conversation');
  await send('Help me adjust this week');assert.equal(await page.locator('#g8-coach-mode').innerText(),'GnaniAI');
  await delta(0,'Wrong client draft',true);assert.equal(await page.locator('#g8-coach-draft').innerText(),'');
@@ -169,6 +170,8 @@ async function verifyGnaniContract(page,call,sessionId,checks){
   assert.ok(await page.locator('[data-act="parsed-routine"]').count()>=2);checks.push('Bounded parser returns editable drafts');
   await page.locator('[data-act="parsed-routine"]').first().click();
   await page.locator('#g8-routine [name=name]').fill('Evening gym');
+  const optional = page.locator('#g8-routine .g8-onboarding-options');
+  if (await optional.count()) await optional.locator('summary').click();
   await page.locator('#g8-routine [name=mode]').selectOption('pledged');
   await page.locator('#g8-routine [name=flexible]').uncheck();
   await page.locator('#g8-routine [name=goal]').fill('Build a steady three-day rhythm');
@@ -177,6 +180,8 @@ async function verifyGnaniContract(page,call,sessionId,checks){
   await page.getByRole('button',{name:'Review activity',exact:true}).click();
   await page.getByRole('dialog',{name:'Review your routine',exact:true}).waitFor();
   await page.getByRole('button',{name:'Confirm',exact:true}).click();
+  await page.locator('#g8-layer .g8-sheet').waitFor({state:'hidden'});
+  await page.locator('.g8-nav [data-id=plan]').click();
   await page.locator('.g8-routine').first().waitFor();checks.push('Edit parsed routine and confirm');
  }
  state=(await call('/v8/state')).state;
@@ -184,7 +189,7 @@ async function verifyGnaniContract(page,call,sessionId,checks){
   await call('/v8/routines',{name:'Everyday walks',activity:'walk',mode:'personal',flexible:true,timezone:'Asia/Kolkata',goal:'A little fresh air whenever it fits',slots:[]});
   // Screenshot history is explicitly example data and uses only supported personal logs.
   const current=(await call('/v8/state')).state,walk=current.routines.find(r=>r.activity==='walk');
-  for(const delta of [0,1,3,5,8]){const date=new Date();date.setDate(date.getDate()-delta);const day=date.toLocaleDateString('en-CA');await call('/v8/personal/done',{routine_id:walk.id,date:day,idempotency_key:'example-'+day});}
+  for(const delta of [1,3,5,8]){const date=new Date();date.setUTCDate(date.getUTCDate()-delta);const day=date.toLocaleDateString('en-CA',{timeZone:walk.timezone});await call('/v8/personal/done',{routine_id:walk.id,date:day,idempotency_key:'example-'+day});}
   await page.evaluate(()=>window.GritfitV8.refresh());
  }
  // Actual app render, using isolated example records.
@@ -242,10 +247,9 @@ async function verifyGnaniContract(page,call,sessionId,checks){
  checks.push('Two same-day slots survive reopening and metadata edits');
  await page.locator('.g8-nav [data-id=today]').click();
  assert.equal(await page.locator('.g8-date.selected').evaluate(n=>Array.from(n.parentNode.children).indexOf(n)),3);checks.push('Selected date is centred at the low point of the U');
- if(!await page.locator('[data-act=flex-done][data-id="'+walk.id+'"]').count())await page.locator('.g8-list-row [data-act=undo]').click();
  await page.locator('[data-act=flex-done][data-id="'+walk.id+'"]').click();
  state=(await call('/v8/state')).state;
- const today=new Date().toLocaleDateString('en-CA'),logged=state.sessions.find(s=>s.routine_id===walk.id&&s.state==='completed'&&new Date(s.opens_at).toLocaleDateString('en-CA',{timeZone:walk.timezone})===today);
+ const today=new Date().toLocaleDateString('en-CA',{timeZone:walk.timezone}),logged=state.sessions.find(s=>s.routine_id===walk.id&&s.state==='completed'&&new Date(s.opens_at).toLocaleDateString('en-CA',{timeZone:walk.timezone})===today);
  assert.ok(logged);await page.evaluate(id=>window.GritfitV8.openSession(id),logged.id);
  await page.getByRole('button',{name:'Undo accidental completion',exact:true}).click();
  assert.notEqual((await call('/v8/state')).state.sessions.find(s=>s.id===logged.id).state,'completed');checks.push('Quick personal Done and undo');
@@ -257,7 +261,8 @@ async function verifyGnaniContract(page,call,sessionId,checks){
  await page.locator('#g8-schedule').waitFor();assert.equal(await page.locator('#g8-schedule [name=session_id]').inputValue(),session.id);checks.push('Notification hash opens selected session move');
  await page.getByRole('button',{name:'Close',exact:true}).click();
  await page.evaluate(id=>{location.hash='coach?session='+id;},session.id);
- await page.locator('#g8-chat').waitFor();const oldMessages=await page.locator('#g8-coach-log .g8-bubble').count();await page.locator('#g8-chat-input').fill('What is next?');await page.locator('#g8-chat [type=submit]').click();
+ await page.getByRole('button',{name:'Quick panel',exact:true}).click();
+ const oldMessages=await page.locator('#g8-coach-log .g8-bubble').count();await page.locator('#g8-chat-input').fill('What is next?');await page.locator('#g8-chat [type=submit]').click();
  await page.waitForFunction(n=>document.querySelectorAll('#g8-coach-log .g8-bubble').length>=n,oldMessages+2);await page.waitForFunction(()=>!document.querySelector('#g8-chat [type=submit]').disabled);const transcript=await page.locator('#g8-coach-log').innerText();
  await page.locator('#g8-coach-log').evaluate(n=>n.dataset.keep='same-node');
  await page.getByRole('button',{name:'Expand conversation',exact:true}).click();assert.equal(await page.locator('#g8-coach-log').getAttribute('data-keep'),'same-node');assert.equal(await page.locator('#g8-coach-log').innerText(),transcript);checks.push('Coach expansion preserves context and transcript DOM');
