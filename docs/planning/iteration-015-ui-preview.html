@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gritfit · Four-screen design preview</title>
+<style>
+:root{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#262a20;background:#eee9df;color-scheme:light;--ink:#25291e;--muted:#62675a;--paper:#f8f7ef;--panel:#fffdf7;--line:#deddd0;--orange:#a53d24;--orange-ink:#9b341d;--orange-soft:#f5e1d6;--green:#405238;--green-soft:#e5e9d7;--focus:#166b68}
+*{box-sizing:border-box}body{margin:0}button,input,textarea{font:inherit}button{cursor:pointer;color:inherit}button[disabled]{cursor:default;opacity:.5}button,input,textarea{touch-action:manipulation}button:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible{outline:3px solid var(--focus);outline-offset:3px}button[hidden],[hidden]{display:none!important}.sr{position:absolute;clip:rect(0,0,0,0);width:1px;height:1px;overflow:hidden;white-space:nowrap}svg.icon{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.board{max-width:1580px;margin:auto;padding:28px 20px 32px}.board-head{display:flex;align-items:end;justify-content:space-between;gap:16px;max-width:1400px;margin:0 auto 23px}.board-head h1{font-size:clamp(2rem,4.5vw,3.65rem);line-height:.92;letter-spacing:-.075em;margin:0}.board-head h1 i{font-style:normal;color:var(--orange)}.board-head p{color:#4e5447;margin:10px 0 0;font-size:.92rem}.board-cta{border:1px solid #565e4d;background:#fffdf7;padding:12px 18px;border-radius:30px;font-weight:720;min-height:48px;flex:none}.board-cta:hover{background:#e4e8d7}.board-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;max-width:1400px;margin:auto}.board-foot{max-width:1400px;margin:17px auto 0;font-size:.8rem;color:#4c5344;display:flex;gap:16px;flex-wrap:wrap}.board-foot a{color:inherit}
+.phone{container-type:inline-size;height:714px;background:var(--paper);border:1px solid #cccdbb;border-radius:30px;overflow:hidden;position:relative;box-shadow:0 14px 28px #47402c18;display:flex;flex-direction:column;min-width:0}.phone[data-theme=dark],body.preview-dark dialog{color-scheme:dark;--ink:#f3f0e6;--muted:#c0c3b4;--paper:#1f231c;--panel:#292e25;--line:#454d3e;--orange:#f0a080;--orange-ink:#ffc4ae;--orange-soft:#513127;--green:#bfd1a7;--green-soft:#354334;--focus:#9bd7c6}
+.phone-top{height:58px;flex:none;display:flex;justify-content:space-between;align-items:center;padding:0 16px;color:var(--ink)}.wordmark{font-weight:900;letter-spacing:-.085em;font-size:1.40rem}.wordmark i{font-style:normal;color:var(--orange)}.circle-btn{display:grid;place-items:center;border:1px solid var(--line);border-radius:50%;background:var(--panel);color:var(--ink);width:48px;height:48px}.header-coach{background:#e8ebdc;box-shadow:inset 0 0 0 1px #dcdaca;color:#354433;border:0;border-radius:40px;display:flex;align-items:center;padding:0 11px 0 4px;min-height:44px;font-weight:760;font-size:.78rem}
+.face{width:34px;height:34px;display:block;background:url("../../web/assets/coach-bumi.png") 0 0/400% 200% no-repeat}
+.phone-main{padding:0 16px 13px;overflow:auto;scrollbar-width:thin;flex:1;color:var(--ink)}.phone-main h2,.dialog-body h2{font-size:clamp(1.7rem,9cqi,2.3rem);margin:0;line-height:1;letter-spacing:-.06em}.phone-main h3,.dialog-body h3{font-size:1rem;letter-spacing:-.028em;margin:0}.phone-main p,.dialog-body p{margin:0}.sub{font-size:.78rem;color:var(--muted);line-height:1.4}.eyebrow{color:var(--muted);font-size:.74rem;font-weight:710}.top-copy{margin-bottom:16px}.top-copy .sub{margin-top:7px}.row{display:flex;align-items:center;justify-content:space-between;gap:9px}.quiet{color:var(--orange-ink);background:none;border:0;border-radius:10px;min-height:48px;font-weight:760;font-size:.77rem;padding:0 4px}.badge{display:inline-flex;align-items:center;gap:5px;font-size:.69rem;font-weight:760;line-height:1.35;padding:4px 7px;border-radius:7px;background:var(--green-soft);color:var(--green)}.badge.pledged{background:var(--orange-soft);color:var(--orange-ink)}.panel{border-radius:19px;background:var(--panel);border:1px solid var(--line)}.primary,.secondary{min-height:48px;border-radius:12px;padding:8px 12px;font-size:.83rem;font-weight:770}.primary{border:1px solid var(--orange);background:var(--orange);color:#fffaf1}.phone[data-theme=dark] .primary,body.preview-dark .primary{color:#302015}.secondary{border:1px solid var(--line);background:var(--panel);color:var(--ink)}.wide{width:100%}
+.week-strip{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px;height:75px;margin:4px 0 12px}.date{background:none;border:0;border-radius:11px;padding:4px 0;height:48px;display:grid;gap:0;justify-items:center;align-content:center;font-variant-numeric:tabular-nums}.date small{font-size:.63rem;color:var(--muted)}.date b{font-size:.95rem}.date[aria-pressed=true]{background:var(--orange-soft);color:var(--orange-ink)}.date[aria-pressed=true] small{color:inherit}.week-strip .date:nth-child(2),.week-strip .date:nth-child(6){transform:translateY(4px)}.week-strip .date:nth-child(3),.week-strip .date:nth-child(5){transform:translateY(9px)}.week-strip .date:nth-child(4){transform:translateY(12px)}
+.session{padding:13px 12px 11px;margin:0 0 9px}.session h3{font-size:1.27rem;margin:3px 0 1px}.session-info{align-items:start}.activity-icon{width:35px;height:35px;display:grid;place-items:center;background:var(--orange-soft);color:var(--orange-ink);border-radius:11px;flex:none}.session-text{flex:1;min-width:0}.session-action{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:10px;margin-top:10px}.session-action .quiet{padding:0 8px}
+.scene{position:relative;isolation:isolate;overflow:hidden;width:100%;height:157px;margin:0;padding:11px;border:1px solid #c2cbb1;border-radius:19px;background:linear-gradient(177deg,#e6e9d3 0%,#dfdfba 72%,#aab590 72%);color:#293624;text-align:left;display:flex;align-items:flex-start;justify-content:space-between}.scene::before,.scene::after{content:"";position:absolute;border-radius:50%;pointer-events:none;z-index:-1}.scene::before{width:460px;height:127px;left:-106px;bottom:-69px;background:#94a47c;box-shadow:140px -16px 0 #b5bd91,-80px -38px 0 #d3d7ae}.scene::after{width:236px;height:75px;left:70px;bottom:-47px;background:#d1b186;transform:rotate(-11deg);box-shadow:0 0 0 7px #bdab82}.scene .sun{position:absolute;right:29px;top:25px;width:45px;height:45px;border-radius:50%;background:#f5e9b6;z-index:-1}.scene-label{background:#eff0df;padding:6px 9px;margin-top:2px;border-radius:8px;font-size:.78rem;font-weight:810}.scene-call{border-radius:50%;width:32px;height:32px;background:#eef0dd;display:grid;place-items:center}.actor-track{position:absolute;left:12%;bottom:-22px;width:141px;height:141px;animation:saunter 1.6s ease-out both;pointer-events:none}.actor{display:block;width:100%;height:100%;background:url("../../web/assets/coach-bumi-walk-v1.png") 0 0/400% 200% no-repeat;animation:stride .32s steps(3,end) 4 both, settle 0s 1.28s both}.scene[data-nudge="true"] .actor-track{animation:hop .32s ease-out both}.scene[data-return="true"] .actor{animation:none;background-image:url("../../web/assets/coach-bumi.png")}.scene-arrow{width:25px;height:25px;border-radius:50%;background:#e9ecd6;border:1px solid #d1d6bd}
+@keyframes saunter{0%{translate:0 0}100%{translate:52px 0}}@keyframes stride{to{background-position:100% 0}}@keyframes settle{to{background-image:url("../../web/assets/coach-bumi.png");background-position:0 0}}@keyframes hop{0%,100%{transform:translateY(0)}50%{transform:translateY(-9px)}}
+.extra-row{margin-top:10px;padding:5px 11px;min-height:56px}.extra-row strong{display:block;font-size:.83rem}.extra-row .sub{font-size:.71rem}
+.nav{margin:7px 9px 9px;min-height:57px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:3px;background:var(--panel);border:1px solid var(--line);border-radius:20px;color:var(--muted);flex:none}.nav button{min-width:0;min-height:48px;padding:3px 1px;background:none;border:0;border-radius:15px;display:grid;place-items:center;align-content:center;gap:2px;color:inherit;font-size:.59rem;font-weight:750;white-space:nowrap}.nav button[aria-current=page]{background:var(--green-soft);color:var(--green)}.nav .icon{width:19px;height:19px}
+.week-heading{margin:0 0 5px}.week-panel{padding:4px 10px;margin-bottom:11px}.week-row{display:grid;grid-template-columns:38px 1fr auto;min-height:45px;align-items:center;gap:6px;border-top:1px solid var(--line);font-size:.78rem}.week-row:first-child{border-top:0}.week-row:nth-child(3){color:var(--orange-ink)}.week-row button{bordER:0;background:none;text-align:left;padding:0;min-height:44px;font-weight:720}.week-row small{font-size:.68rem;color:var(--muted);white-space:nowrap}.week-row>span:nth-child(2){color:var(--muted)}.plan-tile{padding:11px;margin:0 0 9px;font-size:.77rem}.plan-tile strong{display:block;font-size:.87rem}.plan-tile .sub{margin-top:2px}.plan-add{margin-top:1px}
+.segmented{display:grid;grid-template-columns:1fr 1fr;gap:3px;border:1px solid var(--line);border-radius:15px;background:var(--panel);padding:3px;margin:0 0 12px}.segmented button{min-height:42px;border:0;border-radius:11px;background:transparent;font-size:.75rem;font-weight:770;color:var(--muted)}.segmented button[aria-pressed=true]{background:var(--green-soft);color:var(--green)}
+.metrics{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0 0 10px}.metric{padding:10px 11px}.metric b{font-size:1.8rem;font-variant-numeric:tabular-nums;letter-spacing:-.065em;display:block;line-height:1.06}.metric span{font-size:.7rem;color:var(--muted)}.month-card{padding:2px 8px 9px}.month-card .row{padding:0 2px}.month-card .circle-btn{width:48px;height:48px;background:transparent;border:0}.month-title{font-size:.86rem}.calendar{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px}.dow{font-size:.63rem;font-weight:660;text-align:center;color:var(--muted);padding:1px 0 4px}.cell{border:0;background:transparent;border-radius:8px;padding:1px;height:35px;display:grid;place-items:center;color:var(--ink);font-size:.72rem;font-weight:690}.cell span{display:grid;place-items:center;width:100%;height:100%;border-radius:7px}.empty .cell,.future span{background:transparent;border:1px dashed var(--line);color:var(--muted)}.cell[aria-pressed=true]{outline:2px solid var(--orange);outline-offset:-1px}.level0{background:#eee9db;color:#514f44}.level1{background:#e3e9d2;color:#273725}.level2{background:#c5d3ae;color:#283e29}.level3{background:#91ac7d;color:#172d1d}.level4{background:#557449;color:#fffef3}.levelp{background:#b5462a;color:#fff9f1}.legend{display:flex;gap:4px;align-items:center;justify-content:end;margin:7px 0 0;font-size:.66rem;color:var(--muted)}.legend i{width:11px;height:11px;border-radius:3px}.month-detail{margin-top:9px;padding:10px 11px;min-height:60px}.month-detail b{display:block;font-size:.83rem}.review-link{margin-top:4px}
+.profile{padding:12px;display:flex;gap:11px;align-items:center;margin:0 0 12px}.initial{width:40px;height:40px;flex:none;display:grid;place-items:center;border-radius:13px;background:var(--green-soft);color:var(--green);font-weight:800}.profile strong{display:block}.voice-card{padding:9px 10px 10px;margin:0 0 12px}.voice-card .face{width:55px;height:55px}.voice-card>.row{justify-content:flex-start}.voice-card p{line-height:1.2}.voice-card .segmented{margin:5px 0 0}.voice-card .quiet{min-height:44px}.settings .settings-row{width:100%;padding:3px 2px;min-height:50px;background:none;border:0;border-top:1px solid var(--line);text-align:left;font-size:.81rem}.settings .settings-row:first-child{border-top:0}.settings-row .row{justify-content:flex-start}.settings-row .icon{width:18px;height:18px;color:var(--green)}.settings-row small{color:var(--muted);font-size:.69rem}.switch{width:38px;height:22px;border-radius:30px;border:1px solid var(--line);position:relative;background:var(--panel)}.switch::after{content:"";width:14px;height:14px;position:absolute;top:3px;left:4px;border-radius:50%;background:var(--muted)}.settings-row[aria-pressed=true] .switch{background:var(--green-soft)}.settings-row[aria-pressed=true] .switch::after{left:18px;background:var(--green)}
+dialog{color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:23px;width:min(440px,calc(100vw - 24px));max-height:calc(100dvh - 22px);padding:0;box-shadow:0 20px 60px #242b1c50;overflow:auto}dialog::backdrop{background:#21271978}dialog[open]{animation:open .18s ease-out}@keyframes open{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}.dialog-body{padding:16px}.dialog-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px}.dialog-body h2{font-size:1.9rem}.dialog-body .sub{margin:8px 0}.fields{display:grid;gap:10px;margin:14px 0}.fields label{font-size:.83rem;font-weight:760}.fields input,.chat-input{min-height:48px;width:100%;padding:7px 10px;border:1px solid var(--line);border-radius:11px;background:var(--panel);color:var(--ink)}.choice-row{display:flex;gap:5px;flex-wrap:wrap}.choice{min-height:48px;min-width:43px;padding:4px 8px;border-radius:11px;background:var(--panel);border:1px solid var(--line);font-size:.78rem;font-weight:750}.choice[aria-pressed=true]{background:var(--green-soft);color:var(--green);border-color:var(--green)}.fields .row>label{flex:1}.form-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}.form-actions .primary:only-child{grid-column:1/-1}.muted-box{background:var(--green-soft);color:var(--green);padding:9px 11px;margin:9px 0;border-radius:11px;font-size:.82rem;line-height:1.4}.error-msg{color:var(--orange-ink);font-size:.79rem;min-height:1.2em}.summary-item{border-bottom:1px solid var(--line);padding:6px 0;font-size:.83rem}
+.coach-stage{min-height:126px;border-radius:15px;background:var(--green-soft);display:grid;place-items:center;position:relative}.coach-stage .face{height:107px;width:107px;position:absolute;top:-1px;left:calc(50% - 53px)}.wave{display:flex;gap:4px;align-items:center;justify-content:center;height:31px;margin-top:79px;color:var(--green)}.wave i{width:4px;height:var(--bar);background:currentColor;border-radius:3px}.wave.is-active i{animation:pulse 700ms ease-in-out infinite alternate;animation-delay:calc(var(--n) * -92ms)}@keyframes pulse{from{transform:scaleY(.45)}to{transform:scaleY(1.4)}}.chat{margin:10px 0;max-height:185px;overflow:auto;display:flex;flex-direction:column;gap:7px;padding:0 2px}.bubble{font-size:.84rem;background:var(--green-soft);color:var(--ink);border-radius:12px 12px 12px 3px;align-self:flex-start;padding:7px 11px;max-width:88%;line-height:1.38}.bubble.mine{background:var(--orange-soft);border-radius:12px 12px 3px 12px;align-self:flex-end}.chat-compose{display:grid;grid-template-columns:1fr auto;gap:5px}.chat-input{min-width:0}.voice-actions{display:flex;gap:7px;justify-content:center;margin-top:3px}.state{min-height:1.3em;text-align:center;padding:3px 0;color:var(--muted);font-size:.73rem}.quick-demo{margin-top:4px}.board .action-note{font-size:.77rem;margin:12px auto 0;max-width:1400px;color:#4e5447}
+@media(max-width:1190px) and (min-width:651px){.board-grid{grid-template-columns:repeat(2,minmax(0,350px));justify-content:center}.board-head,.board-foot,.board .action-note{max-width:716px}}
+@media(max-width:650px){.board{padding:13px 10px 20px}.board-head{max-width:420px;align-items:center;margin-bottom:12px}.board-head h1{font-size:2.05rem}.board-head p{font-size:.73rem;margin-top:4px}.board-cta{font-size:.74rem;padding:7px 10px}.board-grid{display:block;max-width:420px}.phone{display:none;height:min(714px,calc(100dvh - 85px));min-height:620px}.phone.active{display:flex}.board-foot,.board .action-note{max-width:420px}.nav{margin-bottom:7px}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;scroll-behavior:auto!important;transition:none!important}.actor{background-image:url("../../web/assets/coach-bumi.png")}.week-strip .date{transform:none!important}}
+</style>
+</head>
+<body>
+<main class="board">
+<header class="board-head">
+ <div><h1>Gritfit<i>.</i></h1><p>Four-screen design proposal · interactive preview</p></div>
+ <button class="board-cta" data-action="onboard">Try onboarding</button>
+</header>
+<div class="board-grid">
+ <article class="phone active" data-screen="today" aria-label="Today screen">
+  <header class="phone-top"><span class="wordmark">gritfit<i>.</i></span><button class="header-coach" data-action="coach" aria-label="Open conversation with Bumi"><span class="face" aria-hidden="true"></span>Coach</button></header>
+  <div class="phone-main">
+   <div class="row"><h2 id="today-title">Today</h2><span class="eyebrow" id="today-date">Wed, May 14</span><button class="quiet" data-action="today-reset" hidden>Today</button></div>
+   <div class="week-strip" id="strip" aria-label="Pick a day"></div>
+   <section class="panel session" id="today-session" aria-label="Planned activity"></section>
+   <button class="scene" data-action="mascot" aria-label="Greet Bumi and open your coach conversation"><span class="sun" aria-hidden="true"></span><span class="scene-label">Bumi</span><span class="scene-call" data-icon="wave" aria-hidden="true"></span><span class="actor-track" aria-hidden="true"><span class="actor"></span></span></button>
+   <section class="panel row extra-row"><div><strong>Walk</strong><p class="sub">Flexible · 2 of 3 this week</p></div><button class="quiet" data-action="walk">Quick done</button></section>
+  </div>
+  <nav class="nav" aria-label="Main tabs"></nav>
+ </article>
+ <article class="phone" data-screen="plan" aria-label="My plan screen">
+  <header class="phone-top"><span class="wordmark">gritfit<i>.</i></span><button class="circle-btn" data-action="edit-week" aria-label="Edit your repeating week" data-icon="edit"></button></header>
+  <div class="phone-main">
+   <div class="top-copy"><h2>My plan</h2><p class="sub">Your usual week</p></div>
+   <div class="row week-heading"><h3>Repeats weekly</h3><button class="quiet" data-action="edit-week">Edit week</button></div>
+   <div class="panel week-panel" id="week-list"></div>
+   <div class="panel row plan-tile"><div><strong>Walk</strong><p class="sub">3 per week · flexible</p></div><span class="badge">Personal</span></div>
+   <div class="panel row plan-tile" id="example-pledge"><div><strong>Gym pledge</strong><p class="sub">Friend accepted · ₹500 per extra miss</p></div><button class="quiet" data-action="pledge" aria-label="Review gym pledge">View</button></div>
+   <div id="extra-planned"></div>
+   <button class="secondary wide plan-add" data-action="add">Add activity</button>
+  </div>
+  <nav class="nav" aria-label="Main tabs"></nav>
+ </article>
+ <article class="phone" data-screen="progress" aria-label="Progress screen">
+  <header class="phone-top"><span class="wordmark">gritfit<i>.</i></span><button class="circle-btn" data-action="review" aria-label="Open weekly review" data-icon="chart"></button></header>
+  <div class="phone-main">
+   <div class="top-copy"><h2>Progress</h2><p class="sub">Every time you showed up</p></div>
+   <div class="segmented" aria-label="Filter activity"><button data-filter="all" aria-pressed="true">All activity</button><button data-filter="pledged" aria-pressed="false">Pledged</button></div>
+   <div class="metrics" id="metrics"></div>
+   <section class="panel month-card" aria-label="Monthly consistency">
+    <div class="row"><button class="circle-btn" data-action="month-back" aria-label="Previous month" data-icon="left"></button><strong class="month-title" id="month-title">May 2025</strong><button class="circle-btn" data-action="month-next" aria-label="Next month" data-icon="right"></button></div>
+    <div class="calendar" id="calendar"></div>
+    <div class="legend" id="legend"></div>
+   </section>
+   <div class="panel month-detail" id="calendar-detail" aria-live="polite"></div>
+   <button class="quiet review-link" data-action="review">Weekly review <span aria-hidden="true">↗</span></button>
+  </div>
+  <nav class="nav" aria-label="Main tabs"></nav>
+ </article>
+ <article class="phone" data-screen="you" aria-label="You screen">
+  <header class="phone-top"><span class="wordmark">gritfit<i>.</i></span><button class="circle-btn" data-action="settings" aria-label="Privacy and data" data-icon="lock"></button></header>
+  <div class="phone-main">
+   <div class="top-copy"><h2>You</h2><p class="sub">Make Gritfit yours</p></div>
+   <div class="panel profile"><span class="initial" id="profile-letter" aria-hidden="true">A</span><div><strong id="profile-name">Alex</strong><p class="sub">Your account</p></div></div>
+   <div class="panel voice-card">
+    <div class="row"><span class="face" aria-hidden="true"></span><div><h3>Bumi’s voice</h3><p class="sub">Male · Indian English</p></div></div>
+    <div class="segmented" aria-label="Bumi’s delivery"><button data-tone="warm" aria-pressed="true">Warm</button><button data-tone="energetic" aria-pressed="false">Energetic</button></div>
+    <button class="quiet" data-action="voice">Preview delivery <span aria-hidden="true">↗</span></button>
+   </div>
+   <div class="settings">
+    <button class="settings-row row" data-action="dark" aria-pressed="false"><span class="row"><span data-icon="moon"></span>Dark mode</span><span class="switch" aria-hidden="true"></span></button>
+    <button class="settings-row row" data-action="reminders"><span class="row"><span data-icon="bell"></span>Reminders and quiet hours</span><span data-icon="right" aria-hidden="true"></span></button>
+    <button class="settings-row row" data-action="pledge"><span class="row"><span data-icon="people"></span>Friend agreements</span><span data-icon="right" aria-hidden="true"></span></button>
+    <button class="settings-row row" data-action="settings"><span class="row"><span data-icon="lock"></span>Privacy and data</span><span data-icon="right" aria-hidden="true"></span></button>
+    <button class="settings-row row" data-action="readiness"><span class="row"><span data-icon="settings"></span>Phone setup</span><span data-icon="right" aria-hidden="true"></span></button>
+   </div>
+  </div>
+  <nav class="nav" aria-label="Main tabs"></nav>
+ </article>
+</div>
+<p class="action-note" id="board-status" role="status">Example data. Voice, camera and SMS controls illustrate their flow.</p>
+<footer class="board-foot"><a href="iteration-015-four-screen-redesign.md">Read the product and interaction plan</a></footer>
+</main>
+<dialog id="overlay" aria-labelledby="dialog-title"><div class="dialog-body" id="dialog-body"></div></dialog>
+<script>
+"use strict";
+const paths = {
+ home:'<path d="M3 10 12 3l9 7v10H7v-7h10v7"/>',
+ plan:'<rect x="4" y="5" width="16" height="15" rx="3"/><path d="M8 3v4m8-4v4M4 10h16"/>',
+ chart:'<path d="M4 20h16M7 16v-5m5 5V6m5 10v-7"/>',
+ you:'<circle cx="12" cy="8" r="3"/><path d="M5 20c0-4 3-6 7-6s7 2 7 6"/>',
+ edit:'<path d="m5 16-1 4 4-1L20 7l-3-3L5 16Zm10-10 3 3"/>',
+ gym:'<path d="M7 12h10M4 8v8m3-10v12m10-12v12m3-10v8"/>',
+ wave:'<path d="M4 11v2m4-5v8m4-11v14m4-11v8m4-5v2"/>',
+ moon:'<path d="M19.7 14a7.8 7.8 0 0 1-9.6-9.6A8.1 8.1 0 1 0 19.7 14Z"/>',
+ bell:'<path d="M5 17h14l-2-3V9A5 5 0 0 0 7 9v5l-2 3Zm5 3h4"/>',
+ people:'<circle cx="9" cy="8" r="3"/><path d="M3 19c0-3 2-5 6-5s6 2 6 5m2-14a3 3 0 0 1 0 6m0 3c3 0 4 2 4 5"/>',
+ lock:'<rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 1 1 8 0v3"/>',
+ settings:'<path d="M4 7h16M4 12h16M4 17h16"/><path d="M9 5v4m6 1v4m-5 1v4"/>',
+ left:'<path d="m14 6-6 6 6 6"/>',right:'<path d="m10 6 6 6-6 6"/>',
+ close:'<path d="m6 6 12 12M18 6 6 18"/>', mic:'<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11v1a7 7 0 0 0 14 0v-1m-7 8v3"/>'
+};
+const icon = name => '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">'+paths[name]+'</svg>';
+const $ = selector => document.querySelector(selector);
+const all = selector => Array.from(document.querySelectorAll(selector));
+const esc = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const overlay = $("#overlay");
+const tabs = [['today','Today','home'],['plan','My plan','plan'],['progress','Progress','chart'],['you','You','you']];
+const weekdays = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+all('[data-icon]').forEach(node => { node.innerHTML=icon(node.dataset.icon); });
+all('.phone').forEach(phone => { phone.querySelector('.nav').innerHTML=tabs.map(([id,label,key]) =>
+ '<button data-tab="'+id+'"'+(id===phone.dataset.screen?' aria-current="page"':'')+'>'+icon(key)+label+'</button>').join(''); });
+const sample = {
+  1:{a:1,p:1,n:1},2:{a:1,p:0,n:1},3:{a:2,p:1,n:1},5:{a:1,p:1,n:1},6:{a:2,p:0,n:0},
+  7:{a:1,p:1,n:1},8:{a:0,p:0,n:1,rest:true},9:{a:2,p:1,n:1},10:{a:4,p:0,n:0},
+  12:{a:1,p:0,n:1},13:{a:2,p:0,n:0},14:{a:1,p:1,n:2,review:true}
+};
+let activeDay=2, filter='all', month=new Date(2025,4,1), date=14, name='Alex', tone='warm', week=[0,2,4], start='17:30', length=60, activity='Gym', exceptions={}, flexible=false, pledged=true, walkDone=false, extraActivity=null, wizard=null, voiceTimer=0, seenGreeting=false;
+let history=[{who:'mine',text:'I missed Monday’s session.'},{who:'coach',text:'Sounds like Monday was full. Would a later slot work better next week?'}];
+const delivery = {
+ warm:'Hey '+ 'Alex'+'. Your gym session is at five thirty this evening. How’s your day going?',
+ energetic:'Hey '+ 'Alex'+'! Gym at five thirty. You showed up twice this week. Let’s make it three.'
+};
+const sampleLine = () => delivery[tone].replace("Alex",name);
+const todayStatus = message => { $("#board-status").textContent=message; };
+function showTab(id){
+ all('.phone').forEach(phone => phone.classList.toggle('active',phone.dataset.screen===id));
+ if(!matchMedia('(max-width:650px)').matches) $('.phone[data-screen="'+id+'"]').scrollIntoView({block:"nearest",behavior:"instant"});
+}
+function finishTime(t,d){const parts=t.split(':').map(Number);const end=(parts[0]*60+parts[1]+d)%1440;return String(Math.floor(end/60)).padStart(2,'0')+':'+String(end%60).padStart(2,'0');}
+function clock(t){const [h,m]=t.split(':').map(Number);return ((h%12)||12)+':'+String(m).padStart(2,'0')+' '+(h<12?'am':'pm');}
+function renderWeek(){
+ $("#example-pledge").hidden=!pledged;
+ $("#week-list").innerHTML=weekdays.map((day,i) => {
+  const opens=exceptions[i]||start;
+  const time=flexible||!week.includes(i)?'':'<small>'+clock(opens)+'</small>';
+  return '<div class="week-row"><b>'+day+'</b>'+(!time?'<span>Open</span>':'<button data-action="occurrence" data-id="'+i+'">'+esc(activity)+'</button>')+time+'</div>';
+ }).join('');
+ if(extraActivity){const extra=extraActivity;$("#extra-planned").innerHTML='<div class="panel plan-tile"><strong>'+esc(extra.activity)+'</strong><p class="sub">'+(extra.flex?esc(extra.target||"Flexible")+(extra.target?" per week · flexible":""):extra.days.map(i=>weekdays[i]).join(" · ")+" · "+clock(extra.start))+'</p></div>';}
+}
+function renderToday(){
+ const at=offset=>new Date(2025,4,12+offset);
+ const dayName=day=>day.toLocaleDateString('en-US',{weekday:'short'});
+ const dayLabel=day=>day.toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'});
+ $("#today-title").textContent=activeDay===2?'Today':at(activeDay).toLocaleDateString('en-US',{weekday:'long'});
+ $("#today-date").textContent=dayLabel(at(activeDay));
+ $('[data-action="today-reset"]').hidden=activeDay===2;
+ $("#strip").innerHTML=Array.from({length:7},(_,index)=>{
+  const offset=activeDay-3+index, day=at(offset);
+  return '<button class="date" data-day="'+offset+'" aria-label="'+dayLabel(day)+'" aria-pressed="'+(offset===activeDay)+'"><small>'+dayName(day)+'</small><b>'+day.getDate()+'</b></button>';
+ }).join('');
+ const weekday=(activeDay%7+7)%7;
+ const scheduled=!flexible&&week.includes(weekday);
+ const opens=exceptions[weekday]||start;
+ $("#today-session").innerHTML=scheduled
+ ? '<div class="row session-info"><span class="activity-icon">'+icon('gym')+'</span><div class="session-text"><span class="eyebrow">'+(activeDay===2?'Next up':'Usual week')+'</span><h3>'+esc(activity)+'</h3><p class="sub">'+clock(opens)+'–'+clock(finishTime(opens,length))+'</p></div><span class="badge '+(pledged?'pledged':'')+'">'+(pledged?'Pledged':'Personal')+'</span></div><div class="session-action"><button class="primary" data-action="session">'+(activeDay!==2?'View session':pledged?'Start session':'Quick done')+'</button><button class="quiet" data-action="occurrence">Change</button></div>'
+ : '<h3>No fixed session</h3><p class="sub">Make room for rest or a flexible activity.</p><div class="session-action"><button class="secondary" data-tab="plan">See your week</button></div>';
+}
+const monthName = value => value.toLocaleDateString('en-GB',{month:'long',year:'numeric'});
+function renderMonth(){
+ const may=month.getMonth()===4&&month.getFullYear()===2025;
+ const days=new Date(month.getFullYear(),month.getMonth()+1,0).getDate();
+ const offset=(month.getDay()+6)%7;
+ const records=may?Object.entries(sample):[];
+ const total=records.reduce((sum,[,v])=>sum+(filter==='all'?v.a:v.p),0);
+ const active=records.filter(([,v])=>filter==='all'?v.a>0:v.p>0).length;
+ $("#metrics").innerHTML='<div class="panel metric"><b>'+total+'</b><span>'+ (filter==='all'?'Completed':'Pledged kept')+'</span></div><div class="panel metric"><b>'+active+'</b><span>Active days</span></div>';
+ $("#month-title").textContent=monthName(month);
+ const fullMonth=month.toLocaleDateString('en-GB',{month:'long'});
+ $("#calendar").innerHTML=weekdays.map(w=>'<span class="dow" aria-hidden="true">'+w.slice(0,1)+'</span>').join('')+'<span></span>'.repeat(offset)+Array.from({length:days},(_,i)=>{
+  const d=i+1, v=may?sample[d]:null, count=v?(filter==='all'?v.a:v.p):0, future=month>new Date(2025,4,1)||(may&&d>14);
+  const style=future?'':filter==='pledged'&&count?'levelp':'level'+Math.min(count,4);
+  const label=d+' '+fullMonth+', '+(future?'future date':filter==='pledged'?(v?v.p:0)+' kept of '+(v&&!v.rest?v.n:0)+' eligible':count+' completed');
+  return '<button class="cell '+(future?'future':'')+'" data-date="'+d+'" aria-label="'+label+'" aria-pressed="'+(d===date)+'"><span class="'+style+'">'+d+'</span></button>';
+ }).join('');
+ $("#legend").innerHTML=filter==='all'?'0 <i class="level0"></i><i class="level1"></i><i class="level2"></i><i class="level3"></i><i class="level4"></i> 4+':'<i class="levelp"></i> Pledged completion';
+ const item=may?sample[date]:null;
+ let text='No activity recorded';
+ if(month>new Date(2025,4,1)||(may&&date>14)) text='Future date';
+ else if(item?.rest)text='Protected rest';
+ else if(item)text=filter==='all'?item.a+' completed activit'+(item.a===1?'y':'ies'):item.p+' of '+item.n+' pledged kept';
+ $("#calendar-detail").innerHTML='<b>'+date+' '+fullMonth+'</b><span class="sub">'+text+(item?.review&&filter==='pledged'?' · 1 awaiting review':'')+'</span>';
+}
+function display(title,body){
+ $("#dialog-body").innerHTML='<div class="dialog-head"><h2 id="dialog-title">'+title+'</h2><button class="circle-btn" data-action="close" aria-label="Close preview">'+icon('close')+'</button></div>'+body;
+ if(!overlay.open)overlay.showModal();
+}
+function info(title,text){display(title,'<p class="sub">'+text+'</p><button class="secondary wide" data-action="close">Done</button>');}
+function setup(kind){
+ wizard={kind,stage:kind==='onboard'?0:1,name,activity:kind==='edit-week'?activity:'Gym',days:kind==='edit-week'?[...week]:[],start,length,overrides:kind==='edit-week'?{...exceptions}:{},flex:kind==='edit-week'&&flexible,target:3,showOverride:false};
+ renderSetup();
+}
+function renderSetup(error=''){
+ const w=wizard;
+ if(w.stage===0){display("Let’s set up your week",'<div class="fields"><label>Your name <input id="name" maxlength="40" value="'+esc(w.name)+'" autocomplete="off"></label></div><div class="form-actions"><button class="primary" data-action="setup-next">Continue</button></div>');return;}
+ if(w.stage===1){
+  const buttons = ['Gym','Walk','Run','Home workout'].map(a=>'<button class="choice" data-activity="'+a+'" aria-pressed="'+(w.activity===a)+'">'+a+'</button>').join('');
+  const days=weekdays.map((day,i)=>'<button class="choice" data-weekday="'+i+'" aria-pressed="'+w.days.includes(i)+'">'+day+'</button>').join('');
+  const times = '<div class="row"><label>Starts at <input id="start" type="time" value="'+w.start+'"></label><label>Duration (minutes) <input id="duration" type="number" min="5" max="240" step="5" value="'+w.length+'"></label></div>';
+  const overrides=w.showOverride&&w.days.length?'<div class="fields">'+w.days.map(i=>'<label>'+weekdays[i]+' start <input type="time" data-override="'+i+'" value="'+(w.overrides[i]||w.start)+'"></label>').join('')+'</div>':'';
+  display(w.kind==='edit-week'?'Edit your usual week':'Pick your first activity','<div class="fields">'+(w.kind==='edit-week'?'<h3>'+esc(w.activity)+'</h3>':'<div class="choice-row">'+buttons+'</div><label>Activity name <input id="activity" maxlength="40" value="'+esc(w.activity)+'"></label>')+'<div class="segmented"><button data-flex="false" aria-pressed="'+!w.flex+'">Set days</button><button data-flex="true" aria-pressed="'+w.flex+'">Flexible</button></div>'+(w.flex?'<label>Target per week · optional <input id="target" type="number" min="1" max="21" value="'+esc(w.target)+'"></label>':'<div class="choice-row" aria-label="Weekly days">'+days+'</div>'+times+'<button class="quiet" data-action="overrides">'+(w.showOverride?'Hide different times':'Different times')+'</button>'+overrides)+'<p class="error-msg" role="alert">'+esc(error)+'</p></div><div class="form-actions"><button class="secondary" data-action="setup-back">Back</button><button class="primary" data-action="setup-next">Review week</button></div>');return;
+ }
+ const lines=w.flex?'<p class="muted-box">Flexible personal activity'+(w.target?' · '+w.target+' per week':'')+'</p>':w.days.map(i=>{const t=w.overrides[i]||w.start;return '<p class="summary-item"><strong>'+weekdays[i]+'</strong> · '+clock(t)+'–'+clock(finishTime(t,w.length))+'</p>';}).join('');
+ const pledgeEdit=w.kind==='edit-week'&&pledged;
+ display(pledgeEdit?'Review proposed week':'Review your week','<h3>'+esc(w.activity)+'</h3>'+lines+(pledgeEdit?'<p class="muted-box">Proposed for the next eligible period. Your current gym agreement applies until your friend accepts.</p>':'<p class="sub">Personal activity. You can add accountability after setup.</p>')+'<div class="form-actions"><button class="secondary" data-action="setup-back">Edit</button><button class="primary" data-action="save-week">'+(pledgeEdit?'Save proposal':'Save week')+'</button></div>');
+}
+function readSetup(){
+ if($("#name"))wizard.name=$("#name").value.trim()||'Alex';
+ if($("#activity"))wizard.activity=$("#activity").value.trim();
+ if($("#start"))wizard.start=$("#start").value;
+ if($("#duration"))wizard.length=Number($("#duration").value);
+ if($("#target"))wizard.target=$("#target").value;
+ all('[data-override]').forEach(field=>{if(field.value)wizard.overrides[field.dataset.override]=field.value;else delete wizard.overrides[field.dataset.override];});
+}
+function chatRow(entry){return '<div class="bubble '+(entry.who==="mine"?"mine":"")+'">'+esc(entry.text)+'</div>';}
+function playPreview(label){
+ clearTimeout(voiceTimer);
+ const wave=$('.wave'), state=$('#voice-state');
+ if(!wave||!state)return;
+ wave.classList.add('is-active');
+ state.textContent=label;
+ voiceTimer=setTimeout(()=>{wave.classList.remove('is-active');state.textContent='Ready';},1800);
+}
+function coach(isGreeting=false,voiceOnly=false){
+ const wave='<div class="wave" aria-hidden="true">'+[5,9,14,20,11,24,17,7,14,20,9,5].map((h,i)=>'<i style="--bar:'+h+'px;--n:'+i+'"></i>').join('')+'</div>';
+ const stage='<div class="coach-stage"><span class="face" aria-hidden="true"></span>'+wave+'</div><p class="state" id="voice-state" aria-live="polite">Ready</p>';
+ if(voiceOnly){display('Bumi · '+(tone==='warm'?'Warm':'Energetic'),stage+'<p class="muted-box">'+esc(sampleLine())+'</p><p class="sub">Delivery script and motion preview.</p><button class="secondary wide" data-action="voice-demo">Replay motion</button>');playPreview("Speaking animation preview");return;}
+ if(isGreeting&&!seenGreeting){history.push({who:'coach',text:sampleLine()});seenGreeting=true;}
+ display('Bumi',stage+'<div class="chat" id="chat" role="log" aria-label="Conversation history">'+history.map(chatRow).join('')+'</div><form id="chat-form" class="chat-compose"><input class="chat-input" id="question" aria-label="Message Bumi" placeholder="Message Bumi" maxlength="160" required><button class="primary" type="submit">Send</button></form><div class="voice-actions"><button class="secondary" data-action="mic">'+icon('mic')+'<span class="sr">Start voice preview</span></button><button class="secondary" data-action="stop">Stop</button></div><button class="quiet quick-demo" data-action="recover">Preview a missed-session check-in</button>');
+ const chat=$("#chat");chat.scrollTop=chat.scrollHeight;
+ if(isGreeting&&history.at(-1)?.text===sampleLine())playPreview('Greeting animation preview');
+}
+function handleAction(action,button){
+ if(action==='onboard'||action==='edit-week'||action==='add'){setup(action);return;}
+ if(action==='close'){overlay.close();return;}
+ if(action==='setup-back'){
+  if(wizard.stage===1&&wizard.kind!=='onboard'){overlay.close();return;}
+  readSetup();wizard.stage=Math.max(0,wizard.stage-1);renderSetup();return;
+ }
+ if(action==='setup-next'){
+  readSetup();
+  if(wizard.stage===1&&(!wizard.activity||!wizard.flex&&(!wizard.days.length||!wizard.start||wizard.length<5||wizard.length>240))) {
+   renderSetup('Enter an activity, choose days and set a valid time and duration.');return;
+  }
+  wizard.stage+=1;renderSetup();return;
+ }
+ if(action==='overrides'){readSetup();wizard.showOverride=!wizard.showOverride;renderSetup();return;}
+ if(action==='save-week'){
+  const proposed=wizard.kind==='edit-week'&&pledged;
+  if(wizard.kind==='add'){extraActivity={...wizard};renderWeek();overlay.close();showTab('plan');todayStatus('Example activity added to My plan.');return;}
+  if(!proposed){if(wizard.kind==='onboard')pledged=false;name=wizard.name;activity=wizard.activity;start=wizard.start;length=wizard.length;week=[...wizard.days];exceptions={...wizard.overrides};flexible=wizard.flex;$("#profile-name").textContent=name;$("#profile-letter").textContent=name.slice(0,1).toUpperCase();renderWeek();renderToday();}
+  overlay.close();showTab(proposed?'plan':'today');todayStatus(proposed?'Example proposal saved. Current agreed schedule still applies.':'Example week saved. Find it in My plan.');return;
+ }
+ if(action==='occurrence'){display('Change this plan','<p class="sub">'+esc(activity)+' · review the scope before changing a time.</p><div class="form-actions"><button class="secondary" data-action="move">Move this session</button><button class="primary" data-action="edit-week">Edit repeating week</button></div>');return;}
+ if(action==='move'){display('Move this session','<div class="fields"><label>Day <input type="date" value="2025-05-14"></label><label>Start time <input type="time" value="18:00"></label></div><button class="primary wide" data-action="move-review">Review move</button>');return;}
+ if(action==='move-review'){info('Review this move','This preview shows the one-off edit. The repeating week and original pledge period stay in place.');return;}
+ if(action==='session'){info(pledged?'Start '+esc(activity):'Log this activity',pledged?'Your example agreement uses camera evidence. In the app, capture a fresh photo when you start and finish.':'Personal activity logged in the app with Quick Done.');return;}
+ if(action==='today-reset'){activeDay=2;renderToday();return;}
+ if(action==='walk'){walkDone=!walkDone;button.textContent=walkDone?'Undo':'Quick done';button.closest('.extra-row').querySelector('.sub').textContent=walkDone?'Flexible · 3 of 3 this week':'Flexible · 2 of 3 this week';todayStatus(walkDone?'Example walk logged.':'Example check-in removed.');return;}
+ if(action==='mascot'){button.dataset.nudge='true';setTimeout(()=>{button.dataset.nudge='false';button.dataset.return='true';coach(true);},180);return;}
+ if(action==='coach'){coach();return;}
+ if(action==='voice'){coach(false,true);return;}
+ if(action==='voice-demo'){playPreview('Speaking animation preview');return;}
+ if(action==='mic'){playPreview('Listening animation preview');return;}
+ if(action==='stop'){clearTimeout(voiceTimer);$('.wave')?.classList.remove('is-active');$('#voice-state').textContent='Ready';return;}
+ if(action==='recover'){display('How did today go?','<p class="muted-box">That slot didn’t work out. How are you feeling about today?</p><div class="form-actions"><button class="secondary" data-action="move">Later today</button><button class="secondary" data-action="move">Another day</button><button class="secondary" data-action="miss">I missed it</button><button class="secondary" data-action="rest">I feel unwell</button></div>');return;}
+ if(action==='miss'){info('What got in the way?','Tell Bumi what happened. The agreement still follows your allowance, deadlines and review rules.');return;}
+ if(action==='rest'){info('Take the time you need','Protect the sessions you need to rest. Health details stay private and protected sessions do not notify your friend.');return;}
+ if(action==='dark'){const dark=!document.body.classList.contains('preview-dark');document.body.classList.toggle('preview-dark',dark);all('.phone').forEach(p=>p.dataset.theme=dark?'dark':'light');button.setAttribute('aria-pressed',String(dark));return;}
+ if(action==='month-back'||action==='month-next'){month=new Date(month.getFullYear(),month.getMonth()+(action==='month-next'?1:-1),1);date=month.getMonth()===4&&month.getFullYear()===2025?14:1;renderMonth();return;}
+ const topics={
+  review:['Weekly review','You came back for two activities after a difficult Monday. Was the usual gym time harder to make this week?'],
+  pledge:['Gym pledge','Accepted by your friend. ₹500 per extra missed session, with the allowance and evidence method defined in your agreement.'],
+  reminders:['Reminders and quiet hours','Per-activity reminders, reminder actions and hours when Bumi stays silent.'],
+  settings:['Privacy and data','Review coach history, photo handling, backups and account closure.'],
+  readiness:['Phone setup','Manage the permissions and connections you use for voice, camera, SMS and notifications.']
+ };
+ if(topics[action])info(...topics[action]);
+}
+document.addEventListener('click', event=>{
+ const b=event.target.closest('button');if(!b)return;
+ const d=b.dataset;
+ if(d.tab){showTab(d.tab);return;}
+ if(d.day!==undefined){activeDay=Number(d.day);renderToday();$("#strip").querySelector('[data-day="'+activeDay+'"]').focus();return;}
+ if(d.filter){filter=d.filter;all('[data-filter]').forEach(x=>x.setAttribute('aria-pressed',String(x.dataset.filter===filter)));renderMonth();return;}
+ if(d.date){date=Number(d.date);renderMonth();$("#calendar").querySelector('[data-date="'+date+'"]').focus();return;}
+ if(d.tone){tone=d.tone;all('[data-tone]').forEach(x=>x.setAttribute('aria-pressed',String(x.dataset.tone===tone)));return;}
+ if(d.activity||d.flex!==undefined||d.weekday!==undefined){
+  readSetup();
+  if(d.activity)wizard.activity=d.activity;
+  if(d.flex!==undefined)wizard.flex=d.flex==='true';
+  if(d.weekday!==undefined){const num=Number(d.weekday);wizard.days=wizard.days.includes(num)?wizard.days.filter(i=>i!==num):[...wizard.days,num].sort((a,b)=>a-b);}
+  renderSetup();
+  const key=d.activity?'activity':d.flex!==undefined?'flex':'weekday';$('[data-'+key+'="'+d[key]+'"]')?.focus();return;
+ }
+ if(d.action)handleAction(d.action,b);
+});
+document.addEventListener('submit',event=>{
+ if(event.target.id!=='chat-form')return;
+ event.preventDefault();
+ const text=$('#question').value.trim();if(!text)return;
+ history.push({who:'mine',text},{who:'coach',text:'Let’s work with the week you have. Would you like to talk through a change to one session?'});
+ coach();
+});
+overlay.addEventListener('close',()=>{clearTimeout(voiceTimer);});
+renderToday();renderWeek();renderMonth();showTab('today');
+</script>
+</body>
+</html>

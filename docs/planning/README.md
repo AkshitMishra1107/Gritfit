@@ -19,6 +19,7 @@ Start with [the confirmed product specification](iteration-006-android-product-s
 | 011 connected flow | [Connected coach and release plan](iteration-011-connected-coach-release.md) | One shared session identity, foreground check-ins, contribution views, deliberate personal logs and pledged comebacks |
 | 012 living coach | [Living scene checkpoint](iteration-012-living-coach-checkpoint.md) | Gym/path scene, first-use hint, reduced-motion behavior and source/runtime boundaries |
 | 014 verified release | [Managed Android 0.10.0 release record](iteration-014-managed-release.md) | Real contextual chat, native TTS and synthetic STT passed; signed update-compatible APK, onboarding checks and remaining Huawei acceptance |
+| 015 visual redesign | [Four-screen design proposal](iteration-015-four-screen-redesign.md) · [Interactive preview](iteration-015-ui-preview.html) | A simpler repeating week, visible coach, clearer month progress and grouped settings, awaiting design review |
 
 Iteration 006 supersedes earlier unresolved personal-completion and allowance choices. Its pause status and Edition 007's review-only status describe the time those snapshots were written. The owner subsequently authorised rebuilding. Iteration 008 records that implementation without changing the earlier snapshots. Iteration 009 adds the live Gnani integration; voice quality and character motion still require owner acceptance on the phone. The earlier separate voice/motion study remains historical.
 
