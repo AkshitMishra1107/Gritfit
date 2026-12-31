@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Gritfit · Activity, planner and consistency preview</title>
+<style>
+:root{color-scheme:light;--ink:#121212;--paper:#f7f7f5;--ivory:#fff;--muted:#5b5b57;--stroke:#dfdfdb;--accent:#f45a20;--dark-accent:#a63715;--dark:#242424;--green:#202f22;--focus:#166d70;font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif}*{box-sizing:border-box}body{margin:0;color:var(--ink);background:#e9e9e6}button,a{font:inherit}button{color:inherit;cursor:pointer}button:focus-visible,a:focus-visible{outline:3px solid #2eb8b4;outline-offset:2px}button[hidden],[hidden]{display:none!important}svg.icon{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}.preview{width:min(1050px,100%);margin:auto;padding:24px 16px;display:grid;grid-template-columns:minmax(245px,1fr) 390px;gap:45px;align-items:start}.intro{padding:42px 0 0}.intro h1{font-size:clamp(3.4rem,7vw,6rem);font-weight:920;line-height:.89;letter-spacing:-.09em;margin:0}.intro h1 span{color:var(--dark-accent)}.intro p{max-width:330px;font-size:1rem;line-height:1.55;color:var(--muted)}.intro a{color:var(--ink);font-weight:760}.jump{display:flex;gap:8px;flex-wrap:wrap;margin:22px 0}.jump button{min-height:47px;border:1px solid #5a5248;border-radius:30px;background:transparent;padding:0 13px;font-weight:740}.jump button[aria-pressed=true]{background:var(--ink);color:var(--ivory)}
+.phone{color:var(--ink);height:844px;width:390px;position:relative;display:flex;flex-direction:column;background:var(--paper);border-radius:26px;overflow:hidden;isolation:isolate;box-shadow:0 20px 65px #34291b31}.phone[data-view=activity]{color:#fffaf2;background:#201811}.wall,.wall>div{position:absolute;inset:0;overflow:hidden;z-index:-4;pointer-events:none}.wall>div{transition:opacity .32s ease;background:#342519}.wall .photo{position:absolute;max-width:none;width:auto;height:200%;top:calc(var(--row) * -100%);left:calc(50% - (var(--col) + var(--crop,.5)) * var(--photo-side));z-index:-1}.phone[data-view=activity] .wall::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,#15110cc7 1%,#160e0b00 32%,#120c0b17 45%,#110d0bf4 87%,#100d0afa 100%);pointer-events:none}.wall [data-photo]{opacity:0}.wall [data-photo].visible{opacity:1}.phone[data-view=activity] .screen:not(.activity),.phone:not([data-view=activity]) .wall{display:none}.screen{position:relative;flex:1;min-height:0}.status{position:absolute;z-index:3;top:9px;left:20px;right:20px;display:flex;justify-content:space-between;align-items:center;font-weight:730;font-size:.73rem}.status svg{width:37px;height:13px;fill:none;stroke:currentColor;stroke-width:1.4}.wordmark{position:absolute;top:32px;left:20px;font-weight:920;letter-spacing:-.1em;font-size:1.82rem;line-height:1}.date-caption{position:absolute;top:40px;right:20px;font-size:.75rem;font-weight:740}.activity{touch-action:pan-y;user-select:none;min-height:0}.strip{position:absolute;left:15px;right:15px;top:74px;display:grid;grid-template-columns:repeat(7,1fr);gap:3px}.strip button{display:grid;align-content:center;justify-items:center;gap:2px;height:53px;min-width:0;padding:2px 0;color:#fffaf2;border:1px solid transparent;border-radius:10px;background:#241c1850}.strip small{font-size:.64rem}.strip strong{font-size:1rem}.strip button[aria-pressed=true]{background:var(--ivory);color:var(--ink)}.strip button:active{scale:.97}.open-dates{display:flex;justify-content:space-between;position:absolute;top:148px;left:20px;right:20px}.open-dates button{border:0;background:#16120d85;color:#fff;min-height:44px;padding:0 10px;border-radius:12px;font-size:.75rem;font-weight:760}
+.bottom{position:absolute;z-index:2;left:17px;right:17px;bottom:109px;display:grid;gap:8px}.glass{background:#181818bd;border:1px solid #ffffff55;box-shadow:inset 0 1px 0 #fff2,0 8px 22px #0c080543;backdrop-filter:blur(15px) saturate(112%);-webkit-backdrop-filter:blur(15px) saturate(112%);border-radius:18px}.details{padding:13px 15px 12px;min-height:169px;position:relative}.details-header{display:flex;align-items:center;justify-content:space-between;gap:4px}.label{font-size:.73rem;font-weight:760}.badge{padding:5px 8px;border-radius:7px;background:#fffb;font-size:.68rem;color:#251a15;font-weight:830}.details h2{margin:7px 0 6px;font-size:clamp(37px,10vw,50px);line-height:.94;font-weight:900;letter-spacing:-.073em;max-width:280px;color:#fffaf2}.details p{margin:0;font-size:.83rem;font-weight:610;color:#fffbf5}.details .edit{position:absolute;bottom:5px;right:7px;min-height:44px;min-width:50px;background:none;color:#fff;border:0;font-size:.71rem;font-weight:730}.swipe{display:flex;align-items:center;justify-content:space-between;gap:7px;margin:0 1px 0}.page-buttons{display:flex;justify-content:center;align-items:center;gap:4px}.page-buttons button{display:grid;place-items:center;min-width:27px;min-height:44px;border:0;background:transparent;color:#fff;font-size:.65rem}.page-buttons button:after{content:"";display:block;width:5px;height:5px;background:#fffb;border-radius:5px}.page-buttons button[aria-current=true]:after{width:18px;background:var(--accent)}.arrow{width:48px;height:48px;display:grid;place-items:center;color:#fff;background:#1e140bbb;border:1px solid #fff6;border-radius:13px}.arrow[disabled]{opacity:.32;cursor:default}.counter{align-self:center;min-width:48px;font-variant-numeric:tabular-nums;font-size:.74rem;text-align:center}.action{min-height:58px;width:100%;display:grid;grid-template-columns:40px 1fr 40px;align-items:center;gap:3px;padding:5px 8px;background:var(--accent);color:#151515;border-color:#ff976e;box-shadow:0 5px 24px #1809045c,inset 0 1px 0 #ffe2d7a6;text-align:left;font-size:1.04rem;font-weight:830;transition:background .24s ease,color .23s ease,transform .2s ease}.action:active{transform:scale(.984)}.action b{width:34px;height:34px;display:grid;place-items:center;border-radius:11px;background:#fff4}.action .trail{justify-self:end}.action[data-status=done]{background:#dcedd2ed;border-color:#edf6e3;color:#172919}.action[data-status=done] b{background:#274733;color:#fff}.action[data-status=in-progress]{background:#f3d9afe9;border-color:#fff0db}
+.bumi{position:absolute;bottom:427px;right:20px;width:82px;height:90px;color:#fff;border:0;background:transparent;padding:0;z-index:3}.bumi:before{content:"";position:absolute;height:10px;width:43px;bottom:16px;left:19px;background:#100a07aa;filter:blur(3px);border-radius:50%}.sprite{display:block;position:absolute;top:0;left:0;width:82px;height:82px;background:url("../../web/assets/coach-bumi.png") 0 0/400% 200% no-repeat;transform-origin:50% 80%;filter:drop-shadow(0 3px 5px #1c080a57)}.bumi .speech{position:absolute;right:72px;top:11px;width:82px;padding:7px 5px;font-size:.71rem;font-weight:750;white-space:nowrap;background:#fff8ef;color:#16110d;border-radius:8px;opacity:0;pointer-events:none}.bumi.greeting .sprite{animation:hello 1.3s both ease-in-out}.bumi.greeting .speech{animation:bubble 2.5s both}.bumi .name{position:absolute;bottom:0;left:0;right:0;text-align:center;color:#fff;font-weight:760;font-size:.68rem;text-shadow:0 2px 9px #1a0f09}.bumi:hover .sprite{transform:translateY(-3px)}@keyframes hello{0%{transform:translateX(13px);background-position:0 0}35%{transform:translateX(0);background-position:66.666% 0}67%{transform:translateY(-5px) rotate(-5deg);background-position:66.666% 0}100%{transform:none;background-position:0 0}}@keyframes bubble{0%,10%,100%{opacity:0}32%,68%{opacity:1}}
+.dock{position:absolute;z-index:4;left:15px;right:15px;bottom:22px;display:grid;grid-template-columns:repeat(4,1fr);align-items:center;gap:3px;padding:5px;border:1px solid #48403a;border-radius:20px;background:#161616f7;color:#fffaf0;box-shadow:0 4px 20px #0f0c0651;min-height:65px}.dock button,.dock a{display:grid;place-items:center;align-content:center;gap:3px;min-height:53px;min-width:0;text-decoration:none;padding:1px 0;border:0;background:none;border-radius:14px;color:inherit;font-size:.67rem;font-weight:740;white-space:nowrap}.dock .icon{width:20px;height:20px}.dock button[aria-current=page]{background:var(--accent);color:#1d140f}.gesture{position:absolute;left:39%;width:22%;bottom:8px;height:4px;border-radius:4px;background:#7f746a55}
+.paper-content{position:absolute;inset:40px 0 91px;overflow:auto;scrollbar-width:thin;padding:12px 19px 16px}.kicker{font-size:.72rem;font-weight:800;letter-spacing:.08em;color:var(--muted)}.headline{font-size:clamp(39px,10vw,55px);font-weight:900;letter-spacing:-.08em;line-height:.96;margin:6px 0 16px}.seg{display:grid;grid-template-columns:1fr 1fr;gap:4px;border-radius:14px;border:1px solid var(--stroke);padding:4px;background:#ebebe7;margin:0 0 12px}.seg button{min-height:46px;border:0;border-radius:10px;background:transparent;font-size:.86rem;font-weight:770}.seg button[aria-pressed=true]{background:var(--ink);color:var(--ivory)}
+.calendar{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;padding-top:5px}.day-label{font-size:.63rem;font-weight:800;color:var(--muted);text-align:center;padding:1px 0 3px}.cell{display:grid;place-items:center;min-width:0;height:40px;border:0;background:#e9e9e6;border-radius:8px;padding:2px;font-size:.74rem;font-weight:730;position:relative}.cell.count:after{content:"";width:5px;height:5px;border-radius:50%;background:var(--dark-accent);position:absolute;bottom:5px;left:calc(50% - 2px)}.cell.count{padding-bottom:7px;background:#f9ded0}.cell[aria-pressed=true]{outline:2px solid var(--ink);outline-offset:-2px}.cell.future{background:transparent;border:1px dashed var(--stroke);color:#625950}.cell.heat{height:38px}.cell[data-level="1"]{background:#f9ded0}.cell[data-level="2"]{background:#f5ad85}.cell[data-level="3"]{background:#e77542}.cell[data-level="4"]{background:#a63715;color:#fff}.legend{display:flex;gap:5px;justify-content:flex-end;align-items:center;margin:7px 0 10px;font-size:.66rem;color:var(--muted)}.legend i{width:10px;height:10px;border-radius:3px}.metric{font-size:5.8rem;font-weight:910;letter-spacing:-.093em;line-height:.87;margin:3px 0}.description{font-size:1.01rem;font-weight:750;margin:9px 0 14px}.detail-panel{border:1px solid var(--stroke);border-radius:14px;background:#fff;padding:11px;margin:10px 0 0}.detail-panel h3{margin:0 0 5px;font-size:.94rem}.detail-panel p{margin:0;font-size:.78rem;line-height:1.5;color:var(--muted)}
+.week-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;margin-bottom:14px}.week-grid button{display:grid;gap:1px;justify-items:center;align-content:center;border:1px solid var(--stroke);border-radius:9px;height:58px;background:#fff;padding:0;font-size:.7rem;font-weight:780;min-width:0}.week-grid button[aria-pressed=true]{background:#f9ded0;border-color:#a63715}.week-grid small{color:var(--muted);font-size:.65rem}.agenda{margin-top:14px}.agenda-title{display:flex;justify-content:space-between;gap:8px;margin:13px 0 7px;align-items:center}.agenda-title strong{font-size:1rem}.agenda-title span{color:var(--muted);font-size:.72rem}.entry{width:100%;border:0;border-top:1px solid var(--stroke);background:transparent;min-height:57px;text-align:left;padding:6px 0;display:grid;grid-template-columns:42px minmax(0,1fr) auto;align-items:center;gap:8px}.entry .thumb{display:block;overflow:hidden;width:42px;height:42px;border-radius:9px;position:relative;background:#62513d}.entry .thumb img{max-width:none;position:absolute;width:84px;height:84px;top:calc(var(--row)* -42px);left:calc(var(--col)* -42px)}.entry b,.entry small{display:block}.entry b{font-size:.85rem}.entry small{font-size:.71rem;color:var(--muted)}.entry time{font-size:.72rem;font-weight:730}.entry.day-block{border-radius:0}
+dialog{width:min(100% - 24px,395px);max-height:90dvh;background:var(--paper);color:var(--ink);border:0;border-radius:20px;box-shadow:0 22px 65px #170c0d77;padding:17px}dialog::backdrop{background:#180e09a8}.dialog-head{display:flex;justify-content:space-between;align-items:start;gap:7px}.dialog-head h2{margin:7px 0 10px;font-size:2rem;font-weight:880;line-height:1;letter-spacing:-.07em}.close{width:46px;height:46px;display:grid;place-items:center;border:1px solid var(--stroke);background:#fff;border-radius:11px}.dialog-text{font-size:.89rem;color:var(--muted);line-height:1.5;margin:5px 0 15px}.sheet-action{width:100%;min-height:50px;padding:8px 12px;background:var(--accent);color:var(--ink);border:0;border-radius:12px;font-weight:820}.note{font-size:.76rem;color:var(--muted);line-height:1.4;margin-top:12px}
+.planner-header{display:flex;justify-content:space-between;align-items:center;min-height:45px}.planner-header>div{display:flex;gap:5px}.planner-header button{width:44px;height:44px;border:1px solid var(--stroke);background:var(--ivory);border-radius:10px;font-size:1.45rem}.planner-header button:disabled{opacity:.35;cursor:default}
+@supports not (backdrop-filter:blur(1px)){.glass{background:#221912ec}.action{background:var(--accent)}.action[data-status=done]{background:#dcedd2}}
+@media(max-width:680px){body{background:var(--paper)}.preview{display:block;padding:0}.intro{display:none}.phone{width:100%;height:100dvh;min-height:660px;border-radius:0;box-shadow:none}.dock{bottom:max(19px,env(safe-area-inset-bottom));}.bottom{bottom:98px}.bumi{bottom:409px;right:18px}.details h2{font-size:clamp(38px,11vw,51px)}}
+.wall .photo{left:calc(50% - var(--col) * var(--photo-side) - clamp(50%, var(--crop,.5) * var(--photo-side), var(--photo-side) - 50%))}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}.bumi.greeting .speech{opacity:1}}
+</style>
+</head>
+<body>
+<main class="preview">
+<aside class="intro">
+ <h1>Gritfit<span>.</span></h1>
+ <p>Swipe through one day’s activities, see a week or month of planned sessions, and open the consistency heatmap.</p>
+ <div class="jump" aria-label="Preview views"><button data-view="activity" aria-pressed="true">Activity</button><button data-view="planner" aria-pressed="false">Planner</button><button data-view="progress" aria-pressed="false">Consistency</button></div>
+ <p><a href="https://www.figma.com/design/dM7HROVJ9chwzDD8Q3dCCs">Full Figma design</a> · <a href="iteration-016-figma-product-design.md">Product plan</a></p>
+ <p class="note">Sample schedule and completion states for design review.</p>
+</aside>
+<section class="phone review-screen" id="phone" data-view="activity" aria-label="Gritfit interactive design preview">
+ <div class="wall" id="wall" aria-hidden="true"></div>
+ <div class="status" aria-hidden="true"><span>9:41</span><svg viewBox="0 0 38 13"><path d="M1 10V8m3 2V6m3 4V4m3 6V2"/><rect x="15" y="3" width="19" height="8" rx="2"/><path d="M35 6h2m-19 1h12" stroke-width="2"/></svg></div>
+ <div class="screen activity" id="activity">
+  <div class="wordmark">gritfit.</div><span class="date-caption" id="hero-date">Wed, May 14</span>
+  <div class="strip" id="strip" aria-label="Choose a date"></div>
+  <button class="bumi greeting" id="bumi" aria-label="Open Bumi's conversation"><span class="speech" aria-hidden="true">Hey, Alex.</span><span class="sprite" aria-hidden="true"></span><span class="name">Bumi</span></button>
+  <div class="bottom">
+   <div class="swipe" id="swipe" aria-label="Activities scheduled for this day"></div>
+   <section class="details glass" id="details" aria-live="polite"></section>
+   <button class="action glass" id="primary"></button>
+  </div>
+ </div>
+ <div class="screen" id="planner" hidden><div class="paper-content">
+  <div class="planner-header"><span class="kicker" id="planner-period">MAY 12–18, 2025</span><div id="week-controls" aria-label="Change week"><button data-action="prev-week" aria-label="Previous week">‹</button><button data-action="next-week" aria-label="Next week">›</button></div></div><h2 class="headline">Your schedule</h2>
+  <div class="seg" aria-label="Planner range"><button data-plan="week" aria-pressed="true">Week</button><button data-plan="month" aria-pressed="false">Month</button></div>
+  <div id="plan-dates"></div><div id="agenda" class="agenda"></div>
+ </div></div>
+ <div class="screen" id="progress" hidden><div class="paper-content">
+  <span class="kicker">MAY 2025</span><div class="metric" id="metric">18</div><p class="description" id="metric-description">sessions completed</p>
+  <div class="seg" aria-label="Filter consistency graph"><button data-filter="all" aria-pressed="true">All activity</button><button data-filter="pledged" aria-pressed="false">Pledged</button></div>
+  <div id="heatmap" aria-label="Daily consistency heatmap"></div>
+  <div class="legend" id="legend" aria-hidden="true"></div><section class="detail-panel" id="done-detail" aria-live="polite"></section>
+ </div></div>
+ <nav class="dock" id="dock" aria-label="Main tabs"></nav><div class="gesture" aria-hidden="true"></div>
+</section>
+</main>
+<dialog id="sheet" aria-labelledby="sheet-title"><div class="dialog-head"><h2 id="sheet-title"></h2><button class="close" data-action="close" aria-label="Close"></button></div><p class="dialog-text" id="sheet-text"></p><button class="sheet-action" id="sheet-button"></button></dialog>
+<script>
+const paths={home:"M3 10 12 3l9 7v9h-5v-6H8v6H3z",plan:"M4 6h16v14H4zm4-3v5m8-5v5M4 11h16",graph:"M4 20h16M7 16v-5m5 5V6m5 10v-7",you:"M5 20c0-4 3-6 7-6s7 2 7 6M12 5a3 3 0 1 0 0 6 3 3 0 1 0 0-6",left:"m14 5-7 7 7 7",right:"m10 5 7 7-7 7",check:"m5 12 4 4 10-10",play:"m9 5 11 7-11 7z",close:"m6 6 12 12m0-12L6 18"};
+const icon=k=>'<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="'+paths[k]+'"/></svg>';
+const $=sel=>document.querySelector(sel);
+const gridArt="assets/iteration-016/activity-photos.png";
+const activities={
+ gym:{name:"Strength session",window:"5:30–6:30 pm",place:"Local gym",pledged:true,col:0,row:0,crop:.69},
+ run:{name:"Evening run",window:"6:40–7:05 pm",place:"Running track",pledged:false,col:1,row:0,crop:.50},
+ walk:{name:"Walk",window:"7:15–7:40 pm",place:"Around the neighbourhood",pledged:false,col:0,row:1,crop:.57},
+ home:{name:"Home workout",window:"6:00–6:35 pm",place:"At home",pledged:false,col:1,row:1,crop:.5}
+};
+const days=["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
+const tabNames=[["activity","Today","home"],["planner","My plan","plan"],["progress","Progress","graph"]];
+const monthStart=3;
+const history={1:[1,0],2:[1,0],3:[2,1],5:[1,1],6:[2,0],7:[1,1],9:[2,1],10:[4,0],12:[1,0],13:[2,0],14:[1,1]};
+let day=14, current=0, plannerDay=14, progressDay=14, planMode="week", filter="all", view="activity";
+let pointer=null,suppressTapUntil=0,sheetCallback=null,greetingTimer=0;
+const sessionState=new Map();
+const dateLabel=n=>new Date(2025,4,n).toLocaleDateString("en-US",{weekday:"short",month:"short",day:"numeric"});
+const dayWeek=n=>(new Date(2025,4,n).getDay()+6)%7;
+function schedule(n){
+ if(n<1||n>31)return [];
+ const w=dayWeek(n), found=[];
+ if([0,2,4].includes(w))found.push("gym");
+ if([1,3].includes(w)||n===14)found.push("run");
+ if([0,2,5].includes(w))found.push("walk");
+ if(n===18)found.push("home");
+ return found;
+}
+const idFor=k=>day+":"+k;
+function resizePhoto(){const p=$("#phone");p.style.setProperty("--photo-side",p.clientHeight+"px");}
+new ResizeObserver(resizePhoto).observe($("#phone"));
+$("#wall").innerHTML=Object.entries(activities).map(([key,a])=>'<div data-photo="'+key+'" style="--col:'+a.col+';--row:'+a.row+';--crop:'+a.crop+'"><img class="photo" src="'+gridArt+'" alt=""></div>').join("");
+$("#dock").innerHTML=tabNames.map(([id,label,k])=>'<button type="button" data-view="'+id+'">'+icon(k)+label+'</button>').join("")+'<a href="https://www.figma.com/design/dM7HROVJ9chwzDD8Q3dCCs?node-id=3-276" target="_blank" rel="noreferrer" aria-label="You in Figma">'+icon("you")+'You</a>';
+$(".close").innerHTML=icon("close");
+function greet(){
+ const b=$("#bumi");clearTimeout(greetingTimer);b.classList.remove("greeting");requestAnimationFrame(()=>requestAnimationFrame(()=>b.classList.add("greeting")));
+ greetingTimer=setTimeout(()=>b.classList.remove("greeting"),2700);
+}
+function changeView(next){
+ view=next;$("#phone").dataset.view=next;
+ for(const [id] of tabNames){$("#"+id).hidden=id!==next;const btn=$("#dock [data-view="+id+"]");if(id===next)btn.setAttribute("aria-current","page");else btn.removeAttribute("aria-current");}
+ document.querySelectorAll(".jump [data-view]").forEach(c=>c.setAttribute("aria-pressed",String(c.dataset.view===next)));
+ if(next==="activity"){renderActivity();greet();}
+ else if(next==="planner")renderPlanner();
+ else renderProgress();
+}
+function renderActivity(){
+ const deck=schedule(day), key=deck[current], item=activities[key];
+ const deckSize=deck.length;
+ $("#hero-date").textContent=dateLabel(day);
+ $("#strip").innerHTML=Array.from({length:7},(_,i)=>{
+  const n=day-3+i;return '<button type="button" data-choose="'+n+'" aria-label="'+dateLabel(n)+'" aria-pressed="'+(n===day)+'"><small>'+days[dayWeek(n)]+'</small><strong>'+new Date(2025,4,n).getDate()+'</strong></button>';
+ }).join("");
+ document.querySelectorAll("[data-photo]").forEach(image=>image.classList.toggle("visible",image.dataset.photo===(key||"walk")));
+ const swipe=$("#swipe");swipe.hidden=deckSize<2;
+ swipe.innerHTML=deckSize>1?'<button type="button" class="arrow" data-action="previous" aria-label="Previous activity" '+(current===0?"disabled":"")+'>'+icon("left")+'</button><div class="page-buttons">'+deck.map((s,i)=>'<button type="button" data-slide="'+i+'" aria-label="'+activities[s].name+'" aria-current="'+(i===current)+'"></button>').join("")+'<span class="counter">'+(current+1)+' / '+deckSize+'</span></div><button type="button" class="arrow" data-action="next" aria-label="Next activity" '+(current===deckSize-1?"disabled":"")+'>'+icon("right")+'</button>':"";
+ const detail=$("#details"), control=$("#primary");
+ if(!item){
+  detail.innerHTML='<div class="details-header"><span class="label">'+dateLabel(day)+'</span></div><h2>Room to rest.</h2><p>Nothing scheduled for this date.</p>';
+  control.dataset.status="open";control.innerHTML='<b>'+icon("plan")+'</b><span>See the plan</span><span class="trail">'+icon("right")+'</span>';return;
+ }
+ const status=sessionState.get(idFor(key))||"open";
+ detail.innerHTML='<div class="details-header"><span class="label">'+(status==="done"?"Completed":status==="in-progress"?"In progress":"Planned activity")+'</span><span class="badge">'+(item.pledged?"Pledged":"Personal")+'</span></div><h2>'+item.name+'</h2><p>'+item.window+' · '+item.place+'</p><button class="edit" data-action="edit" type="button">Change</button>';
+ control.dataset.status=status;
+ const label=status==="done"?"Session done":status==="in-progress"?"Finish session":item.pledged?"Start session":"Mark session done";
+ control.innerHTML='<b>'+icon(status==="done"||!item.pledged?"check":"play")+'</b><span>'+label+'</span><span class="trail">'+icon("right")+'</span>';
+}
+function setActivity(index,focus=false){
+ const prior=current,end=schedule(day).length-1;
+ current=Math.max(0,Math.min(end,index));renderActivity();
+ if(current!==prior&&!matchMedia("(prefers-reduced-motion: reduce)").matches){
+  const offset=current>prior?24:-24;
+  for(const item of [$("#details"),$("#primary")])item.animate([{transform:"translateX("+offset+"px)",opacity:.45},{transform:"translateX(0)",opacity:1}],{duration:220,easing:"cubic-bezier(.2,.8,.2,1)"});
+ }
+ if(focus)document.querySelector("[data-slide='"+current+"']")?.focus();
+}
+function shownDates(){return Array.from({length:7},(_,i)=>plannerDay-dayWeek(plannerDay)+i);}
+function makeCalendar(type){
+ return '<div class="calendar">'+days.map(d=>'<span class="day-label" aria-hidden="true">'+d[0]+'</span>').join("")+"<span></span>".repeat(monthStart)+Array.from({length:31},(_,i)=>{
+  const d=i+1;
+  if(type==="plan"){
+   const count=schedule(d).length;
+   return '<button type="button" class="cell '+(count?"count":"")+'" aria-pressed="'+(d===plannerDay)+'" aria-label="'+dateLabel(d)+', '+count+' planned activities" data-plan-day="'+d+'">'+d+'</button>';
+  }
+  const count=history[d]?.[filter==="all"?0:1]||0,lev=filter==="pledged"?(count?4:0):Math.min(count,4);
+  return '<button type="button" class="cell heat '+(d>14?"future":"")+'" data-level="'+lev+'" aria-pressed="'+(d===progressDay)+'" data-history-day="'+d+'" aria-label="'+dateLabel(d)+', '+(d>14?"future date":count+" completed")+'">'+d+'</button>';
+ }).join("")+'</div>';
+}
+function agendaDay(n){
+ const list=schedule(n);
+ return '<div class="agenda-title"><strong>'+dateLabel(n)+'</strong><span>'+list.length+' planned</span></div>'+(!list.length?'<div class="detail-panel"><p>Nothing scheduled.</p></div>':list.map(k=>{
+  const o=activities[k];return '<button type="button" class="entry" data-agenda-day="'+n+'" data-agenda-k="'+k+'"><span class="thumb" style="--col:'+o.col+';--row:'+o.row+'"><img src="'+gridArt+'" alt=""></span><span><b>'+o.name+'</b><small>'+o.place+'</small></span><time>'+o.window.split("–")[0]+'</time></button>';
+ }).join(""));
+}
+function renderPlanner(){
+ const wk=shownDates();
+ $("#planner-period").textContent=planMode==="month"?"MAY 2025":"WEEK OF "+dateLabel(wk[0]).toUpperCase();
+ $("#week-controls").hidden=planMode==="month";
+ $("[data-action=prev-week]").disabled=plannerDay-7<1;
+ $("[data-action=next-week]").disabled=plannerDay+7>31;
+ document.querySelectorAll("[data-plan]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.plan===planMode)));
+ $("#plan-dates").innerHTML=planMode==="month"?makeCalendar("plan"):'<div class="week-grid">'+wk.map((n,i)=>'<button type="button" data-plan-day="'+n+'" aria-pressed="'+(n===plannerDay)+'" aria-label="'+dateLabel(n)+', '+schedule(n).length+' activities"><small>'+days[i]+'</small>'+n+'<small>'+schedule(n).length+'</small></button>').join("")+'</div>';
+ const other=planMode==="month"?Array.from({length:31},(_,i)=>i+1).filter(n=>schedule(n).length):wk;
+ $("#agenda").innerHTML=agendaDay(plannerDay)+'<div class="agenda-title"><strong>'+(planMode==="month"?"All planned this month":"Rest of this week")+'</strong><span>'+other.reduce((s,n)=>s+schedule(n).length,0)+' sessions</span></div>'+other.filter(n=>n!==plannerDay&&schedule(n).length).map(agendaDay).join("");
+}
+function renderProgress(){
+ const ix=filter==="all"?0:1,total=Object.values(history).reduce((n,a)=>n+a[ix],0);
+ $("#metric").textContent=total;
+ $("#metric-description").textContent=filter==="all"?"sessions completed":"pledged sessions kept";
+ document.querySelectorAll("[data-filter]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.filter===filter)));
+ $("#heatmap").innerHTML=makeCalendar("progress").replace('class="calendar"','class="calendar heatmap-grid"');
+ $("#legend").innerHTML=filter==="all"?'0 <i style="background:#e9e9e6"></i><i style="background:#f9ded0"></i><i style="background:#f5ad85"></i><i style="background:#e77542"></i><i style="background:#a63715"></i>4+':'<i style="background:#a63715"></i> Pledged completion';
+ const rec=history[progressDay]||[0,0];
+ const description=progressDay>14?"Future date":filter==="pledged"?rec[1]+" of "+(progressDay===14?2:rec[1])+" eligible pledged sessions kept"+(progressDay===14?" · 1 awaiting review":""):rec[0]+" completed "+(rec[0]===1?"session":"sessions");
+ $("#done-detail").innerHTML="<h3>"+dateLabel(progressDay)+"</h3><p>"+description+"</p>";
+}
+function showSheet(title,body,label,callback){
+ $("#sheet-title").textContent=title;$("#sheet-text").textContent=body;$("#sheet-button").textContent=label;sheetCallback=callback;
+ if(!$("#sheet").open)$("#sheet").showModal();
+}
+function primary(){
+ const keys=schedule(day), key=keys[current];
+ if(!key){changeView("planner");return;}
+ const id=idFor(key), item=activities[key], state=sessionState.get(id)||"open";
+ if(state==="done"){showSheet("Session done",item.name+" is recorded for "+dateLabel(day)+".",item.pledged?"Close":"Undo check-in",()=>{if(!item.pledged){sessionState.delete(id);renderActivity();}});return;}
+ if(!item.pledged){sessionState.set(id,"done");renderActivity();return;}
+ showSheet(state==="open"?"Start photo":"Finish photo","Gritfit asks for a fresh camera photo that shows your "+item.name.toLowerCase()+". This preview simulates the camera step.",state==="open"?"Preview captured start":"Preview captured finish",()=>{sessionState.set(id,state==="open"?"in-progress":"done");renderActivity();});
+}
+$("#primary").addEventListener("click",primary);
+$("#bumi").addEventListener("click",()=>showSheet("Bumi","Hey, Alex. I’m here if you want to talk through this session. Your previous conversation stays available when this opens.","Back to the session",null));
+$("#sheet-button").addEventListener("click",()=>{const action=sheetCallback;$("#sheet").close();action?.();});
+document.addEventListener("click",e=>{
+ if(performance.now()<suppressTapUntil&&e.target.closest("#activity")){e.preventDefault();return;}
+ const b=e.target.closest("button"), d=b?.dataset;
+ if(!d)return;
+ if(d.view){changeView(d.view);return;}
+ if(d.choose!==undefined){day=Number(d.choose);current=0;renderActivity();document.querySelector("[data-choose='"+day+"']")?.focus();return;}
+ if(d.slide!==undefined){setActivity(Number(d.slide),true);return;}
+ if(d.plan){planMode=d.plan;renderPlanner();return;}
+ if(d.planDay!==undefined){plannerDay=Number(d.planDay);renderPlanner();document.querySelector("[data-plan-day='"+plannerDay+"']")?.focus();return;}
+ if(d.agendaDay){day=Number(d.agendaDay);current=Math.max(0,schedule(day).indexOf(d.agendaK));changeView("activity");return;}
+ if(d.filter){filter=d.filter;renderProgress();return;}
+ if(d.historyDay){progressDay=Number(d.historyDay);renderProgress();document.querySelector("[data-history-day='"+progressDay+"']")?.focus();return;}
+ if(d.action==="next")setActivity(current+1,true);
+ if(d.action==="previous")setActivity(current-1,true);
+ if(d.action==="prev-week"||d.action==="next-week"){plannerDay=Math.max(1,Math.min(31,plannerDay+(d.action==="prev-week"?-7:7)));renderPlanner();}
+ if(d.action==="close")$("#sheet").close();
+ if(d.action==="edit")showSheet("Change this session","Move only this session or edit the repeating week in My plan. Pledged edits continue to follow the agreed terms.","See my plan",()=>{plannerDay=day;changeView("planner");});
+});
+const region=$("#activity");
+region.addEventListener("pointerdown",event=>{if(event.pointerType==="mouse"&&event.button!==0)return;pointer={id:event.pointerId,x:event.clientX,y:event.clientY};});
+window.addEventListener("pointerup",event=>{if(!pointer||event.pointerId!==pointer.id)return;const dx=event.clientX-pointer.x,dy=event.clientY-pointer.y;pointer=null;if(view!=="activity"||Math.abs(dx)<54||Math.abs(dx)<Math.abs(dy)*1.4)return;suppressTapUntil=performance.now()+160;setActivity(current+(dx<0?1:-1));},true);
+window.addEventListener("pointercancel",()=>{pointer=null;});
+region.addEventListener("keydown",e=>{if(e.key==="ArrowRight"||e.key==="ArrowLeft"){e.preventDefault();setActivity(current+(e.key==="ArrowRight"?1:-1),true);}});
+resizePhoto();changeView("activity");
+</script>
+</body>
+</html>

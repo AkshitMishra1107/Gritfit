@@ -20,6 +20,7 @@ Start with [the confirmed product specification](iteration-006-android-product-s
 | 012 living coach | [Living scene checkpoint](iteration-012-living-coach-checkpoint.md) | Gym/path scene, first-use hint, reduced-motion behavior and source/runtime boundaries |
 | 014 verified release | [Managed Android 0.10.0 release record](iteration-014-managed-release.md) | Real contextual chat, native TTS and synthetic STT passed; signed update-compatible APK, onboarding checks and remaining Huawei acceptance |
 | 015 visual redesign | [Four-screen design proposal](iteration-015-four-screen-redesign.md) · [Interactive preview](iteration-015-ui-preview.html) | A simpler repeating week, visible coach, clearer month progress and grouped settings, awaiting design review |
+| 016 Android product design | [End-to-end Figma plan](iteration-016-figma-product-design.md) · [Activity, planner and graph preview](iteration-016-interaction-preview.html) | Photo-led activity carousel, visible weekly and monthly agenda, daily consistency, and the full journey through profile closure |
 
 Iteration 006 supersedes earlier unresolved personal-completion and allowance choices. Its pause status and Edition 007's review-only status describe the time those snapshots were written. The owner subsequently authorised rebuilding. Iteration 008 records that implementation without changing the earlier snapshots. Iteration 009 adds the live Gnani integration; voice quality and character motion still require owner acceptance on the phone. The earlier separate voice/motion study remains historical.
 
