@@ -14,6 +14,7 @@ import org.junit.runner.RunWith
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Actual static AudioTrack lifecycle with synthetic near-silent PCM only.
  * No Gnani request, microphone, SMS, credential change, or volume/mute adjustment.
@@ -37,6 +38,29 @@ class GnaniPlaybackInstrumentedTest {
         // One least-significant PCM bit makes wiping observable without audible speech or music.
         for(index in bytes.indices step 2)bytes[index]=1
         return GnaniAudio.Pcm(bytes,24000,1)
+    }
+
+    @Test(timeout=15000)
+    fun changedPrivacyGateStopsActivePlaybackAndWipesSamples()=foreground { screen ->
+        val data=synthetic(2000)
+        val allowed=AtomicBoolean(true)
+        val finished=CountDownLatch(1)
+        val started=AtomicInteger(0)
+        var player:GnaniPlayback?=null
+        try {
+            runner.runOnMainSync {
+                player=GnaniPlayback(screen) { event ->
+                    if(event.optString("status")=="speaking")started.incrementAndGet()
+                    if(event.optString("status")=="speech_done")finished.countDown()
+                }
+                checkNotNull(player).play(data){allowed.get()}
+                // Represents locking or enabling DND, without changing either system setting.
+                allowed.set(false)
+            }
+            assertEquals(1,started.get())
+            assertTrue("A changed privacy gate must stop active playback.",finished.await(2,TimeUnit.SECONDS))
+            assertTrue("Suppressed reminder PCM must be wiped.",data.samples.all { it.toInt()==0 })
+        } finally { runner.runOnMainSync { player?.stop() };data.wipe() }
     }
 
     @Test(timeout=20000)

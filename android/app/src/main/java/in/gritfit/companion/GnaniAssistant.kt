@@ -192,7 +192,7 @@ class GnaniAssistant(private val context:Context,private val event:(JSONObject)-
             }
         }
     }
-    fun speak(text:String,gender:String,style:String,answer:(JSONObject?,String?)->Unit) {
+    fun speak(text:String,gender:String,style:String,allowPlayback:()->Boolean={true},answer:(JSONObject?,String?)->Unit) {
         checkOpen();require(text.isNotBlank() && text.length<=GnaniPolicy.SPEECH_CHARS){"Choose a reply of at most 1,800 characters."}
         val spoken=SpokenValues.normalize(text)
         require(spoken.length<=GnaniPolicy.SPEECH_CHARS){"This reply is too long after expanding spoken numbers. Choose a shorter reply."}
@@ -226,7 +226,7 @@ class GnaniAssistant(private val context:Context,private val event:(JSONObject)-
                     withContext(Dispatchers.Main) {
                         if(closed || !speechGeneration.current(token) || secrets.revision()!=revision || !configured())throw CancellationException()
                         speechStage="playback"
-                        playback.play(pcm);handedOff=true
+                        playback.play(pcm,allowPlayback);handedOff=true
                         if(http.liveNetwork)secrets.verified()
                         answer(JSONObject().put("provider","gnani").put("voice_id",voice).put("voice_style",style).put("voice_gender",gender).put("offline",false),null)
                     }
