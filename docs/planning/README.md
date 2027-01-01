@@ -2,7 +2,7 @@
 
 This index separates historical proposals, confirmed requirements and actual build/test receipts. The owner has now authorised publishing the saved iterations to GitHub. Earlier snapshots remain unchanged so reviewers can follow the decisions; their historical “paused” or “not yet verified” notes are superseded only by a later explicit receipt.
 
-Start with [the confirmed product specification](iteration-006-android-product-spec.md), [feature status](iteration-010-feature-status.md), [connected flow decisions](iteration-011-connected-coach-release.md) and [the current Android release](iteration-014-managed-release.md). [Installation and phone testing](../android-install-and-test.md) covers the signed APK. Source implementation, local/emulator verification and physical-phone acceptance are distinct.
+Start with [the confirmed product specification](iteration-006-android-product-spec.md), [feature status](iteration-010-feature-status.md), [the current Android build](iteration-019-android-build.md) and [the journey redesign draft](iteration-020-journey-and-ui-plan.md). [Installation and phone testing](../android-install-and-test.md) covers the signed APK. Source implementation, local/emulator verification and physical-phone acceptance are distinct.
 
 | Iteration | Snapshot | Status |
 | --- | --- | --- |
@@ -22,6 +22,9 @@ Start with [the confirmed product specification](iteration-006-android-product-s
 | 015 visual redesign | [Four-screen design proposal](iteration-015-four-screen-redesign.md) · [Interactive preview](iteration-015-ui-preview.html) | A simpler repeating week, visible coach, clearer month progress and grouped settings, awaiting design review |
 | 016 Android product design | [End-to-end Figma plan](iteration-016-figma-product-design.md) · [Activity, planner and graph preview](iteration-016-interaction-preview.html) | Photo-led activity carousel, visible weekly and monthly agenda, daily consistency, and the full journey through profile closure |
 | 017 full visual review | [Connected review](iteration-017-full-flow-review.html) · [Visual direction](iteration-017-visual-review.md) | Exact orange and neutral palette, a second set of activity photographs, softer edges, and the signup-to-closure review |
+| 018 journey review | [Full flow review and gaps](iteration-018-design-review.md) | Editable design export with repeating-week setup, swipe cards, planners and coach states |
+| 019 Android build | [Repeating-week implementation and verification](iteration-019-android-build.md) | Signed 0.11.0 Android candidate and recorded test results |
+| 020 journey redesign | [Screen-by-screen design and feature plan](iteration-020-journey-and-ui-plan.md) | Review draft based on 0.11.0 feedback |
 
 Iteration 006 supersedes earlier unresolved personal-completion and allowance choices. Its pause status and Edition 007's review-only status describe the time those snapshots were written. The owner subsequently authorised rebuilding. Iteration 008 records that implementation without changing the earlier snapshots. Iteration 009 adds the live Gnani integration; voice quality and character motion still require owner acceptance on the phone. The earlier separate voice/motion study remains historical.
 
