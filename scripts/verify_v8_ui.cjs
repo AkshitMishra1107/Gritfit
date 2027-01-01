@@ -11,7 +11,7 @@ async function verifySourceChecks(){
  const doc={getElementById(){return app;},querySelector(selector){return nodes[selector]||null;},querySelectorAll(){return [];},addEventListener(){},contains(){return true;}};
  class TestFormData{constructor(form){this.form=form;}get(name){return this.getAll(name)[0]??null;}getAll(name){const value=this.form.elements[name];return value&&value.items?value.items:value&&value.value!=null?[value.value]:[];}}
  const sandbox={document:doc,window:{addEventListener(type,fn){windowEvents[type]=fn;},matchMedia(){return {matches:false};},GritfitNative:{async request(action,values){actions.push({action,values});return action==='api'?{status:200,body:sandbox.window.__fixture}:{status:'cancelled'};}}},location:{hash:''},Intl,Date,URLSearchParams,FormData:TestFormData,setTimeout,clearTimeout};
- const tail='window.__ui={setFixture(body){data={state:body};window.__fixture=data;month=new Date(2027,0,1);day="2027-01-04";},filter(value){activityFilters[tab]=value;},tab(value){tab=value;},startRecognition(value){speechTarget="coach";coachOpen=true;speechDraftBaseline=value;submittedSpeech="";},pose(state,id){voiceState=state;context=id;return coachPose();},dateCurve,dateDragTransform,wallTime,tm,you,mascot,setReadiness(value){deviceReadiness=value;},route(hash,initial){location.hash=hash;const opened=[];render=()=>opened.push("tab:"+tab);coach=(id,full)=>opened.push(full?"full:"+id:"coach");scheduleForm=(id,sid)=>opened.push("move:"+id+":"+sid);notificationRoute(initial);return opened;},saveCoachInput,readinessContent,firstRoutine,today,planCheckins,weeklyPracticalChange,draftFields,monthGrid,progress,weekly,sessionCard,localSpeechOnly,speak,refreshLog(){coachOpen=true;updateConversation();coachOpen=false;},closeUI(){close=()=>{};render=()=>{};appearance=()=>{};resetVoicePose=()=>{};voiceFeedback=()=>{};open=(title,html)=>{window.__view.title=title;window.__view.html=html;};}};})();';
+ const tail='window.__ui={setFixture(body){data={state:body,now:"2027-01-04T13:00:00Z"};window.__fixture=data;month=new Date(2027,0,1);day="2027-01-04";},filter(value){activityFilters[tab]=value;},tab(value){tab=value;},startRecognition(value){speechTarget="coach";coachOpen=true;speechDraftBaseline=value;submittedSpeech="";},pose(state,id){voiceState=state;context=id;return coachPose();},dateCurve,dateDragTransform,wallTime,tm,you,mascot,setReadiness(value){deviceReadiness=value;},route(hash,initial){location.hash=hash;const opened=[];render=()=>opened.push("tab:"+tab);coach=(id,full)=>opened.push(full?"full:"+id:"coach");scheduleForm=(id,sid)=>opened.push("move:"+id+":"+sid);notificationRoute(initial);return opened;},saveCoachInput,readinessContent,firstRoutine,today,selectActivity(id){todaySelection.set(day,id);},planCheckins,weeklyPracticalChange,draftFields,monthGrid,progress,weekly,sessionCard,localSpeechOnly,speak,openDayOutcome,planner(range,date){plannerRange=range;plannerDay=date;return plan();},refreshLog(){coachOpen=true;updateConversation();coachOpen=false;},closeUI(){close=()=>{};render=()=>{};appearance=()=>{};resetVoicePose=()=>{};voiceFeedback=()=>{};open=(title,html)=>{window.__view.title=title;window.__view.html=html;};}};})();';
  sandbox.window.__view=view;await vm.runInNewContext(source.slice(0,cut)+tail,sandbox);
  const ui=sandbox.window.__ui;
  const body={name:'Example',preferences:{voice_style:'energetic'},routines:[{id:'gym',name:'Gym',mode:'pledged',activity:'gym',photo_context:'gym',timezone:'UTC'},{id:'walk',name:'Walk',mode:'personal',activity:'walk',photo_context:'walk',timezone:'UTC',flexible:true}],agreements:[],sessions:[{id:'unclear',routine_id:'gym',name:'Gym',mode:'pledged',activity:'gym',verification:'photo',state:'unverified',opens_at:'2027-01-04T09:00:00Z',closes_at:'2027-01-04T10:00:00Z',evidence:{start:{status:'uncertain'}}},{id:'personal',routine_id:'walk',name:'Walk',mode:'personal',state:'completed',opens_at:'2027-01-04T12:00:00Z',closes_at:'2027-01-04T12:01:00Z'},{id:'prior-month',routine_id:'walk',mode:'personal',state:'completed',opens_at:'2026-12-04T12:00:00Z'}],outbox:[],weekly_review:{routines:[{routine_id:'gym',name:'Gym',completed:1,planned:3,missed:1,rest:1,recovery_days:2.5,awaiting_return:true,hardest_slot:{slot_id:"mon",day:0,start:"09:00",end:"10:00",sample:3,misses:2,planned:3,window_weeks:8}},{routine_id:'walk',name:'Walk',completed:2,planned:2,missed:0,rest:0,target:3,remaining:1,awaiting_return:false}]}};
@@ -22,14 +22,19 @@ async function verifySourceChecks(){
  assert.deepEqual(Array.from(ui.route("#coach?session=unclear")), ["tab:today","full:unclear"]);
  assert.deepEqual(Array.from(ui.route("#coach", true)), ["tab:today","coach"]);
  ui.closeUI();
- body.routines.push({id:'travel',name:'Travel workout',mode:'personal',timezone:'Asia/Kolkata'});
+ body.routines.push({id:'travel',name:'Travel workout',mode:'personal',activity:'run',timezone:'Asia/Kolkata'});
  body.sessions.push({id:'travel-next',routine_id:'travel',name:'Travel workout',mode:'personal',state:'scheduled',opens_at:'2027-01-04T13:00:00Z',closes_at:'2027-01-04T14:00:00Z'});
- assert.match(ui.today(), /Travel workout<\/strong><small>6:30 pm · Planned/);
+ assert.match(ui.today(), /aria-label="Next activity"/);
+ ui.selectActivity('travel-next');
+ assert.match(ui.today(), /data-activity="run".*<h2>Travel workout<\/h2><p class="g8-session-time">6:30 pm <span>to<\/span> 7:30 pm/);
+ const art=ui.today().match(/data-activity="run" data-art="([^"]+)"/)[1];
+ assert.match(ui.today(), new RegExp('data-activity="run" data-art="'+art+'"'));
  assert.equal(ui.wallTime("17:30"), "5:30 pm");
  body.preferences.clock_format = "24h";
  assert.equal(ui.wallTime("17:30"), "17:30");
  assert.equal(ui.tm("2027-01-04T18:30:00Z", "Asia/Kolkata"), "00:00");
- assert.match(ui.today(), /Travel workout<\/strong><small>18:30 · Planned/);
+ assert.match(ui.today(), /<h2>Travel workout<\/h2><p class="g8-session-time">18:30 <span>to<\/span> 19:30/);
+ ui.selectActivity('unclear');
  assert.match(ui.you(), /value="24h" selected/);
  delete body.preferences.clock_format;
  body.sessions.pop();
@@ -57,15 +62,16 @@ async function verifySourceChecks(){
  const grid=ui.monthGrid();
  assert.match(grid, /aria-label="Previous month, December 2026"/);
  assert.match(grid, /aria-label="Next month, February 2027"/);
- assert.equal((grid.match(/class="g8-day /g)||[]).length,31);assert.ok(grid.includes('4 January, 1 completed'));assert.ok(!grid.includes('missed session'));const progress=ui.progress();assert.ok(progress.includes('Personal logged this month'));assert.ok(progress.includes('<strong>1</strong>'));assert.ok(!progress.includes('prior-month'));assert.ok(progress.includes('value="gym"'));
+ assert.equal((grid.match(/class="g8-day /g)||[]).length,31);assert.ok(grid.includes('4 January, 1 completed'));assert.doesNotMatch(grid, /January, \d+ completed[^\"]*, missed or skipped/);const progress=ui.progress();assert.ok(progress.includes('Sessions completed'));assert.ok(progress.includes('<strong>1</strong>'));assert.ok(!progress.includes('prior-month'));assert.ok(progress.includes('value="gym"'));
  const additional = Array.from({length: 5}, (_, index) => ({
    ...body.sessions.find(s => s.id === "personal"),
    id: "additional-" + index
  }));
  body.sessions.push(...additional);
  const busyMonth = ui.monthGrid();
- assert.match(busyMonth, /level1" aria-hidden="true"><\/span>1 /);
- assert.match(busyMonth, /level5" aria-hidden="true"><\/span>5–6/);
+ assert.match(busyMonth, /level1" aria-hidden="true"><\/i>1/);
+ assert.match(busyMonth, /level4" aria-hidden="true"><\/i>4\+/);
+ assert.match(busyMonth, /class="g8-day level4[^\"]*" data-act="day-detail" data-id="2027-01-04"/);
  assert.match(busyMonth, /4 January, 6 completed/);
  body.sessions.splice(-additional.length);
  ui.tab("today");
@@ -75,6 +81,28 @@ async function verifySourceChecks(){
  assert.match(ui.today(), /data-id="pledged" aria-pressed="true"/);
  ui.tab("progress");
  assert.match(ui.monthGrid(), /Walk · colour/);
+ const laterGym={...body.sessions[0],id:"later-gym",state:"scheduled",opens_at:"2027-01-08T15:30:00Z",closes_at:"2027-01-08T16:30:00Z"};
+ body.sessions.push(laterGym,{...laterGym,id:"rested-gym",state:"rest",opens_at:"2027-01-04T15:30:00Z",closes_at:"2027-01-04T16:30:00Z"});
+ ui.filter("pledged");
+ ui.openDayOutcome("2027-01-04");
+ assert.equal(view.title,"Monday 4 January");
+ assert.match(view.html, /Protected rest/);
+ assert.match(view.html, /<dt>Eligible pledged sessions<\/dt><dd>0<\/dd>/);
+ assert.doesNotMatch(view.html, /data-id="personal"/);
+ ui.openDayOutcome("2027-01-08");
+ assert.equal(view.title,"Friday 8 January");
+ assert.match(view.html, /data-id="later-gym"/);
+ assert.doesNotMatch(view.html, /data-id="unclear"/);
+ const week=ui.planner("week","2027-01-08");
+ assert.match(week, /<h2>Friday 8 January<\/h2><button[^>]*data-id="later-gym"/);
+ assert.match(week, /Rest of this week/);
+ assert.doesNotMatch(week, /data-id="personal"/);
+ const calendar=ui.planner("month","2027-01-04");
+ assert.equal((calendar.match(/data-act="planner-day"/g)||[]).length,31);
+ assert.match(calendar, /<h2>Monday 4 January<\/h2>/);
+ assert.match(calendar, /<h3>Friday 8 January<\/h3><button[^>]*data-id="later-gym"/);
+ assert.match(calendar, /data-act="schedule" data-id="gym"/);
+ body.sessions.splice(-2);
  ui.tab("today");
  ui.filter("all");
  const originalSessions = body.sessions;
@@ -111,8 +139,61 @@ async function verifySourceChecks(){
  body.conversation = {messages:[{id:'kept',role:'coach',text:'Still kept'}]};
  ui.refreshLog();
  assert.deepEqual(removed,['insight','expired']);
- console.log(JSON.stringify({source_checks:28,groups:['expired coach messages and private reflections leave the open conversation','personal logging uses the routine date around midnight','custom retention survives editing an unrelated preference','cold starts and notification links show the requested tab','flexible logs appear once on Today','busy calendar legends reflect the actual completion colour bands','Today and Progress retain separate activity filters','celebration animation can be disabled independently','accessible month navigation labels include the target month','Today secondary sessions use their scheduled routine time zone','time display honors the clock setting without shifting scheduled times','speech defaults and Replay provenance','uncertain versus accepted start phase','friend method never opens camera','actual month and routine filter','month-scoped totals and options','per-routine weekly recovery and open return','personal target and next-week entry','recognized drafts require Send and preserve newer edits','form drafts exclude credentials and private consent','character poses follow real voice/session state','continuous U-curve drag geometry','one main Today action','one-routine-first optional-permission copy','nonpunitive uncertain-photo retry','one hardest-slot suggestion and ask-difficulty-first','readiness distinguishes local budget and unknown service state','encrypted coach draft preserves newer input without sending'],browser_or_phone_run:false},null,2));
+ console.log(JSON.stringify({source_checks:30,groups:['expired coach messages and private reflections leave the open conversation','personal logging uses the routine date around midnight','custom retention survives editing an unrelated preference','cold starts and notification links show the requested tab','flexible logs appear once on Today','consistency stays on fixed completion bands on busy days','Today and Progress retain separate activity filters','celebration animation can be disabled independently','accessible month navigation labels include the target month','Today secondary sessions use their scheduled routine time zone','time display honors the clock setting without shifting scheduled times','speech defaults and Replay provenance','uncertain versus accepted start phase','friend method never opens camera','actual month and routine filter','month-scoped totals and options','filtered day details count exact outcomes and rest exemptions','weekly and monthly planner show the selected date and keep editing actions','per-routine weekly recovery and open return','personal target and next-week entry','recognized drafts require Send and preserve newer edits','form drafts exclude credentials and private consent','character poses follow real voice/session state','continuous U-curve drag geometry','one main Today action','one-routine-first optional-permission copy','nonpunitive uncertain-photo retry','one hardest-slot suggestion and ask-difficulty-first','readiness distinguishes local budget and unknown service state','encrypted coach draft preserves newer input without sending'],browser_or_phone_run:false},null,2));
 }
+async function verifyTodayCarousel(page, call, checks) {
+ const date = new Date();
+ do { date.setDate(date.getDate() + 1); } while ([1, 3, 5].includes(date.getDay()));
+ const dateKey = date.toLocaleDateString('en-CA');
+ const day = (date.getDay() + 6) % 7;
+ const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+ await call('/v8/routines', {name:'Carousel home session',activity:'home',timezone,slots:[{day,start:'07:00',end:'08:00'}]});
+ await call('/v8/routines', {name:'Carousel evening run',activity:'run',timezone,slots:[{day,start:'18:00',end:'19:00'}]});
+ await page.evaluate(() => window.GritfitV8.refresh());
+ await page.locator('.g8-nav [data-id=today]').click();
+ await page.locator('.g8-date[data-id="'+dateKey+'"]').click();
+ const deck = page.locator('.g8-activity-deck');
+ const photo = deck.locator('.g8-activity-photo');
+ const previous = deck.getByRole('button', {name:'Previous activity',exact:true});
+ const next = deck.getByRole('button', {name:'Next activity',exact:true});
+ assert.equal(await deck.getByRole('heading').innerText(), 'Carousel home session');
+ assert.equal(await previous.isDisabled(), true);
+ const touch = await page.context().newCDPSession(page);
+ await touch.send('Emulation.setTouchEmulationEnabled', {enabled:true,maxTouchPoints:1});
+ async function swipe(forward) {
+   await photo.scrollIntoViewIfNeeded();
+   const bounds = await photo.boundingBox();
+   const left = bounds.x + bounds.width * .22;
+   const right = bounds.x + bounds.width * .78;
+   const y = bounds.y + bounds.height / 2;
+   await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:forward ? right : left,y}]});
+   await touch.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:(left + right) / 2,y}]});
+   await touch.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:forward ? left : right,y}]});
+   await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+ }
+ try {
+   await swipe(true);
+   await deck.getByRole('heading',{name:'Carousel evening run',exact:true}).waitFor({timeout:2500});
+   assert.equal(await next.isDisabled(), true);
+   const photoUrl = await photo.locator('.g8-activity-image').evaluate(img => getComputedStyle(img).backgroundImage);
+   assert.match(photoUrl,/activity-photos\.png/);
+   assert.equal(await deck.locator('.g8-activity-backdrop .g8-activity-image').evaluate(img => getComputedStyle(img).backgroundImage), photoUrl);
+   await swipe(false);
+   await deck.getByRole('heading',{name:'Carousel home session',exact:true}).waitFor({timeout:2500});
+ } finally {
+   await touch.send('Emulation.setTouchEmulationEnabled',{enabled:false});
+   await touch.detach();
+ }
+ await next.focus();
+ await page.keyboard.press('ArrowRight');
+ assert.equal(await deck.getByRole('heading').innerText(), 'Carousel evening run');
+ await page.locator('.g8-nav [data-id=plan]').click();
+ await page.locator('.g8-nav [data-id=today]').click();
+ assert.equal(await deck.getByRole('heading').innerText(), 'Carousel evening run');
+ assert.equal(await photo.locator('.g8-activity-image').evaluate(img => getComputedStyle(img).backgroundImage), await deck.locator('.g8-activity-backdrop .g8-activity-image').evaluate(img => getComputedStyle(img).backgroundImage));
+ checks.push('Today activity touch swipe in both directions, keyboard arrows, matching offline photos and selection on return');
+}
+
 async function verifyGnaniContract(page,call,sessionId,checks){
  const fixture=await call('/v8/state');
  await page.evaluate(body=>{
@@ -152,37 +233,44 @@ async function verifyGnaniContract(page,call,sessionId,checks){
  const context=await browser.newContext({viewport:{width:390,height:844},deviceScaleFactor:1,userAgent:'Mozilla/5.0 GritfitLocal BrowserQA'});
  const page=await context.newPage(),errors=[],checks=[];
  page.on('pageerror',e=>errors.push(e.message));
- await page.addInitScript(()=>{window.GritfitAndroid={postMessage(value){let request=JSON.parse(value);const reply=result=>window.GritfitAndroid.onmessage?.({data:JSON.stringify({id:request.id,ok:true,result})});if(request.action==='gnani_status'){reply({configured:false,enabled:false,readiness:'not_configured',live_verified:false});return;}if(['coach_cancel','speech_cancel','gnani_settings'].includes(request.action)){reply({preview:true});return;}const coach=request.action==='coach_query';if(coach)request={id:request.id,action:'api',path:'/v8/coach',method:'POST',body:{text:request.text,session_id:request.session_id}};fetch('/bridge',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(request)}).then(r=>r.json()).then(r=>{if(coach&&r.result?.body)r.result.body.coach_mode='offline';window.GritfitAndroid.onmessage?.({data:JSON.stringify(r)});});}};});
+ await page.addInitScript(()=>{window.GritfitAndroid={postMessage(value){let request=JSON.parse(value);const reply=result=>window.GritfitAndroid.onmessage?.({data:JSON.stringify({id:request.id,ok:true,result})});if(request.action==='gnani_status'){reply({configured:false,enabled:false,readiness:'not_configured',live_verified:false});return;}if(['coach_cancel','speech_cancel','speech_start','gnani_settings'].includes(request.action)){reply({preview:true});return;}const coach=request.action==='coach_query';if(coach)request={id:request.id,action:'api',path:'/v8/coach',method:'POST',body:{text:request.text,session_id:request.session_id}};fetch('/bridge',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(request)}).then(r=>r.json()).then(r=>{if(coach&&r.result?.body)r.result.body.coach_mode='offline';window.GritfitAndroid.onmessage?.({data:JSON.stringify(r)});});}};});
  await page.goto(process.env.GRITFIT_QA_URL||'http://127.0.0.1:18766/',{waitUntil:'networkidle',timeout:20000});
  const call=async(route,body,method)=>page.evaluate(async({route,body,method})=>{const r=await window.GritfitNative.request('api',{path:route,method:method||(body===undefined?'GET':'POST'),...(body===undefined?{}:{body})});if(r.status>=400)throw Error(JSON.stringify(r));return r.body;},{route,body,method});
  if(await page.locator('#g8-profile').count()){
   await page.screenshot({path:path.join(out,'welcome-390.png')});
   await page.locator('[name=name]').fill('Alex');await page.getByRole('button',{name:'Get started',exact:true}).click();
-  await page.getByRole('button',{name:'Describe my week',exact:true}).waitFor();checks.push('Welcome and profile');
+  await page.getByRole('button',{name:'Tell us your usual week',exact:true}).waitFor();checks.push('Welcome and profile');
  }
  let state=(await call('/v8/state')).state;
  if(!state.routines.length&&process.env.GRITFIT_SCREENSHOTS_ONLY){await call('/v8/routines',{name:'Evening gym',activity:'gym',mode:'pledged',flexible:false,timezone:'Asia/Kolkata',goal:'Build a steady three-day rhythm',reason:'Feel stronger for the things I enjoy',slots:[0,2,4].map(day=>({day,start:'17:00',end:'18:00'}))});}
  if(!state.routines.length&&!process.env.GRITFIT_SCREENSHOTS_ONLY){
-  await page.getByRole('button',{name:'Describe my week',exact:true}).click();
-  await page.locator('#g8-describe textarea').fill('Gym Monday Wednesday Friday 5 to 6 pm. Walking whenever I can, personal.');
-  await page.getByRole('button',{name:'Review what I wrote',exact:true}).click();
-  await page.getByRole('dialog',{name:'What I understood',exact:true}).waitFor();
-  assert.ok(await page.locator('[data-act="parsed-routine"]').count()>=2);checks.push('Bounded parser returns editable drafts');
-  await page.locator('[data-act="parsed-routine"]').first().click();
-  await page.locator('#g8-routine [name=name]').fill('Evening gym');
-  const optional = page.locator('#g8-routine .g8-onboarding-options');
-  if (await optional.count()) await optional.locator('summary').click();
-  await page.locator('#g8-routine [name=mode]').selectOption('pledged');
-  await page.locator('#g8-routine [name=flexible]').uncheck();
-  await page.locator('#g8-routine [name=goal]').fill('Build a steady three-day rhythm');
-  await page.locator('#g8-routine [name=reason]').fill('Feel stronger for the things I enjoy');
-  for(const d of [0,2,4]){await page.locator('#g8-routine [name=day][value="'+d+'"]').check();await page.locator('#g8-routine [name=start_'+d+']').fill('17:00');await page.locator('#g8-routine [name=end_'+d+']').fill('18:00');}
-  await page.getByRole('button',{name:'Review activity',exact:true}).click();
-  await page.getByRole('dialog',{name:'Review your routine',exact:true}).waitFor();
-  await page.getByRole('button',{name:'Confirm',exact:true}).click();
+  await page.getByRole('button',{name:'Use the Mon, Wed, Fri gym preset',exact:true}).click();
+  assert.equal(await page.locator('#g8-week-review [name=weekday]:checked').count(),3);
+  await page.getByRole('button',{name:'Close',exact:true}).click();
+  await page.getByRole('button',{name:'Tell us your usual week',exact:true}).click();
+  const description='Gym Monday, Wednesday and Friday at half past five. I also walk three times a week.';
+  await page.getByRole('button',{name:'Speak my week',exact:true}).click();
+  await page.getByRole('button',{name:'Finish recording',exact:true}).waitFor();
+  await page.evaluate(text=>window.dispatchEvent(new CustomEvent('gritfit:speech',{detail:{source:'stt',status:'result',text}})),description);
+  assert.equal(await page.locator('#g8-describe textarea').inputValue(),description);
+  await page.getByRole('button',{name:'Make a weekly draft',exact:true}).click();
+  await page.getByRole('dialog',{name:'Your repeating week',exact:true}).waitFor();
+  assert.equal(await page.locator('[data-week-activity]').count(),2);
+  assert.equal(await page.locator('#g8-week-review [name=weekday]:checked').count(),3);
+  assert.match(await page.locator('[data-week-preview]').innerText(),/Gym · Choose a time/);
+  assert.match(await page.locator('[data-week-preview]').innerText(),/Walk · 3 per week/);
+  assert.equal((await call('/v8/state')).state.routines.length,0);
+  await page.locator('#g8-week-review [name=time_option]').selectOption('0');
+  assert.equal(await page.locator('#g8-week-review [name=start]').first().inputValue(),'05:30');
+  await page.getByRole('button',{name:'Save repeating week',exact:true}).click();
   await page.locator('#g8-layer .g8-sheet').waitFor({state:'hidden'});
-  await page.locator('.g8-nav [data-id=plan]').click();
-  await page.locator('.g8-routine').first().waitFor();checks.push('Edit parsed routine and confirm');
+  const saved=(await call('/v8/state')).state;
+  assert.deepEqual(saved.routines.find(r=>r.activity==='gym').slots.map(s=>[s.day,s.start,s.end]),[[0,'05:30','06:30'],[2,'05:30','06:30'],[4,'05:30','06:30']]);
+  assert.equal(saved.routines.find(r=>r.activity==='walk').weekly_target,3);
+  assert.ok(saved.routines.every(r=>r.mode==='personal'));
+  await page.locator('.g8-routine').first().waitFor();checks.push('Preset, transcribed week, AM clarification, preview and atomic calendar save');
+  await call('/v8/routines',{name:'Evening gym pledge',activity:'gym',mode:'pledged',flexible:false,timezone:'Asia/Kolkata',slots:[0,2,4].map(day=>({day,start:'17:00',end:'18:00'}))});
+  await page.evaluate(()=>window.GritfitV8.refresh());
  }
  state=(await call('/v8/state')).state;
  if(!state.routines.some(r=>r.flexible)){
@@ -200,7 +288,7 @@ async function verifyGnaniContract(page,call,sessionId,checks){
  console.log('SCREENSHOTS '+out);
  if(process.env.GRITFIT_SCREENSHOTS_ONLY)return;
  state=(await call('/v8/state')).state;
- const gym=state.routines.find(r=>!r.flexible),walk=state.routines.find(r=>r.flexible);
+ const gym=state.routines.find(r=>r.mode==='pledged'),walk=state.routines.find(r=>r.flexible);
  await page.locator('.g8-nav [data-id=plan]').click();
  await page.locator('[data-act=routine][data-id="'+gym.id+'"]').click();
  await page.locator('#g8-routine [name=reason]').fill('Feel stronger for the things I enjoy');
@@ -255,6 +343,24 @@ async function verifyGnaniContract(page,call,sessionId,checks){
  assert.notEqual((await call('/v8/state')).state.sessions.find(s=>s.id===logged.id).state,'completed');checks.push('Quick personal Done and undo');
  await page.locator('.g8-nav [data-id=progress]').click();
  const expected=new Date(new Date().getFullYear(),new Date().getMonth()+1,0).getDate();assert.equal(await page.locator('.g8-day').count(),expected);checks.push('One cell for every actual month date');
+ await page.getByRole('button',{name:'Pledged',exact:true}).click();
+ assert.equal(await page.getByRole('button',{name:'Pledged',exact:true}).getAttribute('aria-pressed'),'true');
+ const graphDate=page.locator('.g8-day.now');
+ const selectedDate=await graphDate.getAttribute('data-id');
+ await graphDate.click();
+ const dayDialog=page.getByRole('dialog');
+ await dayDialog.getByText('Eligible pledged sessions',{exact:true}).waitFor();
+ await dayDialog.getByRole('button',{name:'View date in planner',exact:true}).click();
+ assert.equal(await page.locator('.g8-planner-date[aria-pressed="true"]').getAttribute('data-id'),selectedDate);
+ assert.equal(await page.locator('.g8-planner-date').count(),7);
+ await page.getByRole('button',{name:'Month',exact:true}).click();
+ assert.equal(await page.locator('.g8-planner-date').count(),expected);
+ const otherDate=page.locator('.g8-planner-date[aria-pressed="false"]:not(:disabled)').first();
+ const otherDateKey=await otherDate.getAttribute('data-id');
+ await otherDate.click();
+ assert.equal(await page.locator('.g8-planner-date[aria-pressed="true"]').getAttribute('data-id'),otherDateKey);
+ assert.match(await page.locator('.g8-planner-agenda h2').first().innerText(),new RegExp('\\b'+Number(otherDateKey.slice(-2))+'\\b'));
+ checks.push('Pledged filter, selected-day outcome, Week to Month and date-specific planner navigation');
  await page.locator('.g8-nav [data-id=today]').click();
  state=(await call('/v8/state')).state;const session=state.sessions.find(s=>s.routine_id===gym.id&&s.state==='scheduled');
  await page.evaluate(id=>{location.hash='today?session='+id+'&action=move';},session.id);
@@ -302,6 +408,7 @@ async function verifyGnaniContract(page,call,sessionId,checks){
  await page.waitForFunction(()=>document.documentElement.dataset.theme==='dark');checks.push('Saved dark appearance');
  await page.locator('.g8-nav [data-id=today]').click();await page.evaluate(()=>window.scrollTo(0,0));await page.screenshot({path:path.join(out,'today-dark-390.png')});
  await call('/v8/settings',{appearance:'light'});await page.evaluate(()=>window.GritfitV8.refresh());
+ await verifyTodayCarousel(page,call,checks);
  await page.waitForTimeout(7200);
  await page.setViewportSize({width:360,height:800});for(const [hash,name] of [['today','today'],['plan','my-plan'],['progress','progress']]){await page.locator('.g8-nav [data-id="'+hash+'"]').click();await page.evaluate(()=>window.scrollTo(0,0));assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await page.screenshot({path:path.join(out,name+'-360.png')});}checks.push('360px width without page overflow');
  assert.deepEqual(errors,[]);await writeFile(path.join(out,'verification.json'),JSON.stringify({example_records:true,checks,errors},null,2));console.log(JSON.stringify({checks,errors},null,2));

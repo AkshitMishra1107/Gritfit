@@ -7,7 +7,7 @@
   const names = {gym:"Gym",home:"Home workout",walk:"Walking",run:"Running",custom:"My activity"};
   const labels = {scheduled:"Planned",open:"Ready to start",in_progress:"Session started",completed:"Completed",awaiting_response:"Needs your response",unverified:"Photo needs review",missed:"Missed",skipped:"Skipped",rest:"Protected rest",cancelled:"Cancelled"};
   let data = null, tab = "today", month = new Date(), day = key(new Date()), busy = false, context = null, returnFocus = null;
-  let coachOpen = false, coachEpoch = 0, expanded = false, voiceState = "Ready", lastSpoken = "", lastSpokenStyle="", lastSpokenLocalOnly=true, submittedSpeech = "", voices = [], scheduleDraft = null, pendingRoutine = null, parsedDrafts = [];
+  let coachOpen = false, coachEpoch = 0, expanded = false, voiceState = "Ready", lastSpoken = "", lastSpokenStyle="", lastSpokenLocalOnly=true, submittedSpeech = "", voices = [], scheduleDraft = null, pendingRoutine = null;
   let pendingCoach=null,cancelBarrier=Promise.resolve(),coachMode="offline",coachModeKnown=false,coachNotice="",managedActivationOffered=false,gnani={configured:false,enabled:false,managed_available:false,readiness:"not_configured",live_verified:false};
   let recognizedDraft="",speechDraftBaseline="",speechTarget="coach",descriptionListening=false,coachInputDraft="";
   let deviceReadiness=null,readinessFailed=false;
@@ -140,25 +140,25 @@
   function celebrationsEnabled() { return P().celebrations_enabled !== false; }
   function mascot(size,pose) { const c=["bumi","pip","nori"].includes(P().coach_character)?P().coach_character:"bumi"; return '<div class="g8-mascot '+(size||"")+'" data-character="'+c+'" data-voice="'+E(voiceState)+'" data-pose="'+E(pose||coachPose())+'" data-celebrate="'+celebrationsEnabled()+'" role="img" aria-label="'+c+' your coach"><span class="g8-mascot-blink" aria-hidden="true"></span></div>'; }
   function coachLauncher(){return mascot("tiny","idle")+'<span>Coach</span>';}
-  function selectedCoachSession(){if(session(context))return context;const list=daySessions(day);return (list.find(s=>!["completed","rest","missed","skipped","cancelled"].includes(s.state))||list[0]||sessions().find(s=>["open","in_progress","awaiting_response","scheduled"].includes(s.state))||{}).id;}
+  function selectedCoachSession(){const selected=tab==="today"&&session(todaySelection.get(day));if(selected&&sd(selected)===day)return selected.id;if(session(context))return context;const list=daySessions(day);return (list.find(s=>!["completed","rest","missed","skipped","cancelled"].includes(s.state))||list[0]||sessions().find(s=>["open","in_progress","awaiting_response","scheduled"].includes(s.state))||{}).id;}
   function waveMarkup(){return '<svg id="g8-voice-wave" class="g8-voice-wave" viewBox="0 0 280 64" aria-hidden="true"><path d="M0 32 L280 32"></path><path d="M0 32 L280 32"></path><path d="M0 32 L280 32"></path></svg>';}
   let wavePhase=0;
   function voiceWavePath(level,layer=0,phase=0){const amplitude=Math.max(0,Math.min(1,Number(level)||0))*[21,15,9][layer],points=Array.from({length:15},(_,i)=>{const x=i*20,envelope=Math.sin(Math.PI*i/14),y=32+Math.sin(i*.85+phase+layer*.9)*amplitude*envelope;return [x,y];});let d="M"+points[0].join(" ");for(let i=1;i<points.length;i++){const previous=points[i-1],next=points[i],mid=(previous[0]+next[0])/2;d+=" C"+mid+" "+previous[1].toFixed(2)+" "+mid+" "+next[1].toFixed(2)+" "+next[0]+" "+next[1].toFixed(2);}return d;}
   function updateVoiceWave(value){const wave=$("#g8-voice-wave");if(!wave)return;const active=coachOpen&&!document.hidden&&["Speaking","Listening"].includes(voiceState)&&!reducedMotion(),level=active?Math.max(0,Math.min(1,Number(value)||0)):0;if(level)wavePhase+=.22;wave.dataset.active=String(level>0);wave.querySelectorAll("path").forEach((path,i)=>path.setAttribute("d",level?voiceWavePath(level,i,wavePhase):"M0 32 L280 32"));}
-  let sceneHint=false,coachSceneObserver=null;
+  let sceneHint=false,coachSceneObserver=null,coachGreeted=false;
   function observeCoachScene(){
     if(coachSceneObserver){coachSceneObserver.disconnect();coachSceneObserver=null;}
     const node=$("#g8-main .g8-coach-scene");if(!node)return;
-    node.dataset.playing="false";
-    if(document.hidden||reducedMotion())return;
-    if(window.IntersectionObserver){coachSceneObserver=new window.IntersectionObserver(entries=>{for(const entry of entries)entry.target.dataset.playing=String(entry.isIntersecting&&!document.hidden);},{threshold:.05});coachSceneObserver.observe(node);}
-    else node.dataset.playing="true";
+    if(coachGreeted||document.hidden||reducedMotion())return;
+    const greet=()=>{if(coachGreeted||document.hidden||!document.contains(node))return;coachGreeted=true;node.dataset.greeting="true";};
+    if(window.IntersectionObserver){coachSceneObserver=new window.IntersectionObserver(entries=>{if(entries.some(item=>item.isIntersecting))greet();},{threshold:.5});coachSceneObserver.observe(node);}
+    else greet();
   }
   document.addEventListener("visibilitychange",observeCoachScene);
   function companionCard(s){
-    const character=P().coach_character||"bumi",name=character.replace(/^./,c=>c.toUpperCase()),rest=!!(s&&s.state==="rest"||(S().rest||{}).active),r=s&&routine(s.routine_id),activity=r&&(r.photo_context||r.activity)||"walk",indoors=activity==="gym"||activity==="home",walk=character==="bumi"&&!rest;
-    const background=indoors?'<svg viewBox="0 0 640 240" preserveAspectRatio="none" aria-hidden="true"><path class="g8-scene-wall" d="M0 0h640v174H0z"/><path class="g8-scene-floor" d="M0 174h640v66H0z"/><path class="g8-scene-sunlight" d="M70 28h115v107H70zM70 174h115l88 66H70z"/><path class="g8-scene-line" d="M126 28v107M70 82h115M0 174h640M45 240l92-66M565 240l-92-66"/><g class="g8-scene-equipment"><rect x="479" y="107" width="88" height="8" rx="4"/><rect x="487" y="96" width="8" height="30" rx="3"/><rect x="551" y="96" width="8" height="30" rx="3"/><path d="M493 134v40M555 134v40M482 174h84"/></g></svg>':'<svg viewBox="0 0 640 240" preserveAspectRatio="none" aria-hidden="true"><path class="g8-scene-sky" d="M0 0h640v240H0z"/><path class="g8-scene-hill-back" d="M0 142Q124 55 278 135T640 112v128H0z"/><path class="g8-scene-hill-front" d="M0 173Q166 105 330 165T640 148v92H0z"/><path class="g8-scene-path" d="M0 202Q244 168 640 198v42H0z"/></svg>';
-    return '<button type="button" class="g8-companion-card g8-coach-scene" data-playing="false" data-rest="'+rest+'" data-act="coach-full"'+(s?' data-id="'+E(s.id)+'"':'')+' aria-label="Talk with '+E(name)+'. Opens your full coach conversation."><span class="g8-scene-world" aria-hidden="true">'+background+'</span><span class="g8-scene-actor '+(walk?'g8-scene-walker':'')+'" aria-hidden="true"><span class="g8-scene-shadow"></span><span class="g8-scene-facing">'+(walk?'<span class="g8-walk-sprite"></span>':"")+mascot("medium",rest?"rest":"idle")+'</span></span>'+(sceneHint?'<span class="g8-scene-hint" role="note">Tap your coach to talk</span>':"")+'<span class="g8-sr">'+(rest?"Your coach is resting with you.":"Your coach is here whenever you want to talk.")+'</span></button>';
+    const character=P().coach_character||"bumi",name=character.replace(/^./,c=>c.toUpperCase());
+    const rest=!!(s&&s.state==="rest"||(S().rest||{}).active);
+    return '<button type="button" class="g8-coach-scene g8-today-coach" '+attr("coach-full",s&&s.id)+' aria-label="Talk with '+E(name)+'"><span class="g8-today-coach-label"><strong>'+E(name)+'</strong><small class="'+(sceneHint?'g8-scene-hint':'g8-scene-invite')+'">'+(sceneHint?"Tap to talk":"Your coach")+'</small></span><span class="g8-today-coach-art" aria-hidden="true">'+(character==="bumi"&&!rest?'<span class="g8-walk-sprite"></span>':"")+mascot("tiny",rest?"rest":"idle")+'</span></button>';
   }
   function personalActivityRow(r,list,mainPersonal){const completed=list.filter(s=>s.routine_id===r.id&&s.state==="completed"),done=completed.slice(-1)[0],main=mainPersonal&&mainPersonal.id===r.id,today=localDay(new Date(),r.timezone),photo=day===today&&["gym","home","walk","run"].includes(r.photo_context||r.activity),pending=((draftCache.personal_log||{}).fields||{}).routine_id===r.id;return '<div class="g8-personal-row"><div class="g8-list-row"><span><strong>'+E(r.name)+'</strong><small>'+(done?completed.length+" separate session"+(completed.length===1?"":"s")+" logged · personal":"Flexible · no money at stake")+'</small></span>'+(done?button(main?"View my check-ins":"View sessions","flex-history",r.id,main?"primary":"text"):day>today?'<span class="g8-help">At your own pace</span>':button("Done","flex-done",r.id,main?"primary":"outline"))+'</div><div class="g8-personal-extras">'+(done&&day<=today?button(pending?"Retry personal log":"Log another session","personal-extra",r.id,"text"):"")+(photo?button("Optional photo context",done?"personal-photo-session":"personal-photo-routine",done?done.id:r.id,"text"):"")+'</div></div>';}
   function shell() {
@@ -180,15 +180,23 @@
   function welcome() {
     return '<section class="g8-welcome"><div class="g8-brand">gritfit<span>.</span></div>'+mascot("hero")+'<h1>Make room<br>for your comeback.</h1><p>A realistic routine. A little encouragement. A fresh start whenever you need one.</p><form id="g8-profile"><label>What should we call you?<input name="name" autocomplete="given-name" required maxlength="80" placeholder="Your name"></label><p class="g8-error" role="alert"></p><button class="g8-button primary" type="submit">Get started</button></form><p class="g8-help">Your plan lives on this phone. No signup needed.</p></section>';
   }
-  function firstRoutine() { return '<section class="g8-intro"><span class="g8-eyebrow">Hello, '+E(S().name)+'</span><h1>Start with<br>one routine.</h1><p>Choose a realistic time to show up. Add more activities later. A friend pledge and phone permissions are optional.</p>'+mascot("hero")+button("Plan my first activity","routine",null,"primary")+button("Describe my week","describe-plan",null,"outline")+link("Choose my coach first","nav","you")+check("first_coach_checkins","Gentle coach check-ins while I’m using the app",P().coach_checkins_enabled!==false)+'<p class="g8-help">If a scheduled session needs a response, a check-in can open 10 minutes after its end. Quiet hours, mute and active work are respected. You can change this in You.</p></section>'; }
+  function firstRoutine() {
+    return '<section class="g8-intro g8-week-intro"><span class="g8-eyebrow">Hello, '+E(S().name)+'</span><h1>Make it<br>weekly.</h1><p>Pick a routine you already do. You can adjust it before saving.</p>'+
+      button("Use the Mon, Wed, Fri gym preset","weekly-preset",null,"primary")+
+      button("Tell us your usual week","describe-plan",null,"outline")+
+      button("Choose days myself","weekly-manual",null,"outline")+
+      link("Plan my first activity with more options","routine")+
+      '<p class="g8-help">Start personal. A friend pledge and phone permissions are optional.</p></section>';
+  }
   function dateStrip() {
     const selected=fromKey(day);
-    return '<div class="g8-date-heading"><span>'+selected.toLocaleDateString("en-GB",{month:"long",year:"numeric"})+'</span>'+link("Calendar","nav","progress")+'</div><div class="g8-date-scroll" aria-label="Choose a day; swipe for adjacent dates">'+Array.from({length:7},(_,i)=>{const d=new Date(selected);d.setDate(selected.getDate()+i-3);const k=key(d);return '<button data-act="date" data-id="'+k+'" class="g8-date '+(k===day?"selected":"")+'" style="transform:translateY('+dateCurve(i-3)+'px)" aria-label="'+dateText(k)+'" aria-pressed="'+(k===day)+'"><small>'+days[(d.getDay()+6)%7]+'</small><strong>'+d.getDate()+'</strong><i></i></button>';}).join("")+'</div>';
+    return '<div class="g8-date-heading"><span>'+selected.toLocaleDateString("en-GB",{month:"long",year:"numeric"})+'</span>'+link("Calendar","nav","plan")+'</div><div class="g8-date-scroll" aria-label="Choose a day; swipe for adjacent dates">'+Array.from({length:7},(_,i)=>{const d=new Date(selected);d.setDate(selected.getDate()+i-3);const k=key(d);return '<button data-act="date" data-id="'+k+'" class="g8-date '+(k===day?"selected":"")+'" style="transform:translateY('+dateCurve(i-3)+'px)" aria-label="'+dateText(k)+'" aria-pressed="'+(k===day)+'"><small>'+days[(d.getDay()+6)%7]+'</small><strong>'+d.getDate()+'</strong><i></i></button>';}).join("")+'</div>';
   }
   function dateCurve(distance){return Math.max(-8,30-Math.abs(distance)*10);}
   function dateDragTransform(index,dx,step){return "translate("+dx.toFixed(2)+"px,"+dateCurve(index-3+dx/step).toFixed(2)+"px)";}
   function daySessions(k) { return sessions().filter(s=>sd(s)===k && s.state!=="cancelled"); }
   const activityFilters = {today: "all", progress: "all"};
+  let plannerRange = "week", plannerDay = key(new Date()), progressDay = key(new Date());
 
   function activityFilter() {
     const selected = activityFilters[tab];
@@ -206,7 +214,7 @@
     return list.filter(s=>filter==="all" || (filter==="pledged"?s.mode==="pledged":s.routine_id===filter));
   }
   function verifiedPledged(s){return s.mode==="pledged"&&s.state==="completed"&&["photo_context","friend_confirmed"].includes(s.completion_source);}
-  function graphLevel(count,max,binary=false){return count?binary?5:Math.max(1,Math.ceil(count/Math.max(1,max)*5)):0;}
+  function graphLevel(count,binary){return count&&binary?5:Math.min(count,4);}
   function monthSessions() {
     const prefix=key(new Date(month.getFullYear(),month.getMonth(),1)).slice(0,7);
     return progressSessions(sessions().filter(s=>s.state!=="cancelled"&&sd(s).slice(0,7)===prefix));
@@ -222,22 +230,13 @@
     const rows=(S().migration||{}).ledger_history||[];
     return rows.length?'<section class="g8-restored-history"><h2>Restored ledger history</h2><p class="g8-help">Historical records only. These do not restart payment or message authority. External payments remain self-reported.</p>'+rows.map(row=>'<div class="g8-list-row"><span>'+E(row.type==="payment"?"Reported external payment":"Recorded extra miss")+'<small>'+E(row.period||"")+' · '+E(row.status||"Imported")+'</small></span><strong>'+money(row.amount_rupees)+'</strong></div>').join("")+'</section>':"";
   }
-  function activityLegend(maximum) {
-    const entry = (level, label) => '<span class="g8-legend-cell level'+level+'" aria-hidden="true"></span>'+label;
-    const zero = entry(0, "0");
-    if (maximum <= 5) {
-      return [zero, ...Array.from({length: maximum}, (_, index) => {
-        const count = index + 1;
-        return entry(graphLevel(count, maximum), count);
-      })].join(" ");
-    }
-
-    const bands = Array.from({length: 5}, (_, index) => {
-      const first = Math.floor(index * maximum / 5) + 1;
-      const last = Math.floor((index + 1) * maximum / 5);
-      return entry(index + 1, first === last ? first : first + "–" + last);
-    });
-    return [zero, ...bands].join(" ");
+  function activityLegend(binary) {
+    const item = (style,label) => '<span class="g8-legend-pair"><i class="'+style+'" aria-hidden="true"></i>'+label+'</span>';
+    const marks = binary ? [item("g8-legend-cell level0","No verified completion"),item("g8-legend-cell level5","Verified completion")] :
+      ["0","1","2","3","4+"].map((label,level)=>item("g8-legend-cell level"+level,label));
+    return '<div class="g8-consistency-legend" aria-label="Completion scale">'+marks.join("")+'</div>'+
+      '<div class="g8-consistency-legend statuses" aria-label="Other day states">'+
+      item("miss","Missed or skipped")+item("rest","Protected rest")+item("uncertain","Needs review")+item("future","Future")+'</div>';
   }
 
   function monthButton(action, symbol, direction) {
@@ -247,38 +246,48 @@
     return '<button type="button" class="g8-button icon" '+attr(action)+' aria-label="'+E(label)+'">'+symbol+'</button>';
   }
 
-  function monthGrid() {
-    const yy=month.getFullYear(),mm=month.getMonth(),offset=(new Date(yy,mm,1).getDay()+6)%7,count=new Date(yy,mm+1,0).getDate();
-    const filter = activityFilter();
-    const binary = filter === "pledged";
-    const prefix = key(new Date(yy, mm, 1)).slice(0, 7);
-    const summaries = new Map();
-    let maximum = 0;
-    for (const entry of progressSessions(sessions())) {
-      if (entry.state === "cancelled") continue;
-      const date = sd(entry);
-      if (!date.startsWith(prefix)) continue;
-      const summary = summaries.get(date) || {done: 0, missed: false, rest: false, uncertain: false};
-      if (binary ? verifiedPledged(entry) : entry.state === "completed") {
-        summary.done++;
-        maximum = Math.max(maximum, summary.done);
-      }
-      if (entry.state === "missed" || entry.state === "skipped") summary.missed = true;
-      if (entry.state === "rest") summary.rest = true;
-      if (entry.state === "unverified") summary.uncertain = true;
-      summaries.set(date, summary);
+  function datesInMonth(date) {
+    const year=date.getFullYear(),index=date.getMonth();
+    return Array.from({length:new Date(year,index+1,0).getDate()},(_,i)=>key(new Date(year,index,i+1)));
+  }
+  function monthPadding(first) {
+    return days.map(d=>'<span class="g8-weekday" aria-hidden="true">'+d+'</span>').join("")+
+      '<span aria-hidden="true"></span>'.repeat((fromKey(first).getDay()+6)%7);
+  }
+  function groupSessions(list) {
+    const dates=new Map();
+    for(const entry of list){
+      const date=sd(entry);
+      if(!dates.has(date))dates.set(date,[]);
+      dates.get(date).push(entry);
     }
-    const todayKey = key(new Date());
-    let cells=days.map(d=>'<span class="g8-weekday" aria-hidden="true">'+d.slice(0,1)+'</span>').join("");
-    for(let i=0;i<offset;i++)cells+='<span></span>';
-    for(let d=1;d<=count;d++){
-      const k=key(new Date(yy,mm,d));
-      const {done=0,missed=false,rest=false,uncertain=false}=summaries.get(k)||{};
-      cells+='<button class="g8-day level'+graphLevel(done,maximum,binary)+(k===todayKey?" now":"")+(k===day?" chosen":"")+(k>todayKey?" future":"")+'" data-act="day-detail" data-id="'+k+'" aria-label="'+E(dateText(k)+", "+done+(binary?" verified pledged completions":" completed")+(missed?", missed session":"")+(rest?", protected rest":"")+(uncertain?", unverified":""))+'"><span>'+d+'</span><span class="g8-day-markers">'+(missed?'<i class="miss"></i>':"")+(rest?'<i class="rest"></i>':"")+(uncertain?'<i class="uncertain"></i>':"")+'</span></button>';
-    }
+    return dates;
+  }
+  function dayOutcome(list) {
+    const done=list.filter(s=>s.state==="completed");
+    const eligible=list.filter(s=>s.mode==="pledged"&&s.group_snapshot&&!s.financial_exempt&&s.state!=="rest");
+    return {
+      done:done.length, verified:done.filter(verifiedPledged).length,
+      planned:list.filter(s=>s.slot_id||!(routine(s.routine_id)||{}).flexible).length,
+      eligible:eligible.length, kept:eligible.filter(verifiedPledged).length,
+      missed:list.filter(s=>["missed","skipped"].includes(s.state)).length,
+      rest:list.filter(s=>s.state==="rest").length,
+      uncertain:list.filter(s=>["unverified","awaiting_response"].includes(s.state)).length
+    };
+  }
+  function monthGrid(list=monthSessions()) {
+    const dates=datesInMonth(month), byDay=groupSessions(list), todayKey=key(new Date());
+    const selectedDay=tab==="progress"?progressDay:day, filter=activityFilter(), binary=filter==="pledged";
+    const cells=dates.map(k=>{
+      const result=dayOutcome(byDay.get(k)||[]), done=binary?result.verified:result.done;
+      const future=k>todayKey, selected=k===selectedDay;
+      const note=future?", future date":"";
+      const label=dateText(k)+", "+done+(binary?" verified pledged completions":" completed")+note+
+        (result.missed?", missed or skipped session":"")+(result.rest?", protected rest":"")+(result.uncertain?", needs review":"");
+      return '<button type="button" class="g8-day level'+graphLevel(done,binary)+(k===todayKey?" now":"")+(selected?" chosen":"")+(future?" future":"")+'" '+attr("day-detail",k)+' aria-label="'+E(label)+'" aria-pressed="'+selected+'"><span>'+Number(k.slice(-2))+'</span><span class="g8-day-markers" aria-hidden="true">'+(result.missed?'<i class="miss"></i>':"")+(result.rest?'<i class="rest"></i>':"")+(result.uncertain?'<i class="uncertain"></i>':"")+'</span></button>';
+    }).join("");
     const filterName=binary?"Pledged activity":(routine(filter)||{}).name||"All activity";
-    const legend=binary?'<span class="g8-legend-cell level0" aria-hidden="true"></span>No verified completion <span class="g8-legend-cell level5" aria-hidden="true"></span>Verified completion':activityLegend(maximum);
-    return '<div class="g8-month-head">'+monthButton("month-prev","‹",-1)+'<strong>'+month.toLocaleDateString("en-GB",{month:"long",year:"numeric"})+'</strong>'+monthButton("month-next","›",1)+'</div><p class="g8-help g8-grid-scope">'+E(filterName)+(binary?' · any verified pledged completion colours the day':' · colour shows completed activities; month maximum '+maximum)+'</p><div class="g8-grid-scroll"><div class="g8-month">'+cells+'</div></div><div class="g8-legend">'+legend+'</div>';
+    return '<div class="g8-month-head">'+monthButton("month-prev","‹",-1)+'<strong>'+month.toLocaleDateString("en-GB",{month:"long",year:"numeric"})+'</strong>'+monthButton("month-next","›",1)+'</div><p class="g8-help g8-grid-scope">'+E(filterName)+(binary?' · colour shows verified completions':' · colour shows how many activities you completed')+'</p><div class="g8-grid-scroll g8-consistency-grid"><div class="g8-month">'+monthPadding(dates[0])+cells+'</div></div>'+activityLegend(binary);
   }
   function sessionCard(s,small,main=false) {
     const r=routine(s.routine_id)||{},zone=r.timezone,personal=s.mode==="personal";
@@ -287,23 +296,159 @@
     if(s.state==="awaiting_response"){action="Review what happened";a="recover";}
     if(s.state==="unverified"){action=personal?"Mark done":s.verification==="friend"?"View friend confirmation":"Retry a fresh photo";a=personal?"done":s.verification==="friend"?"attestation-status":"capture";}
     const settled=["completed","rest","missed","skipped"].includes(s.state);
-    return '<article class="g8-session '+(main?"g8-primary-session ":"")+(small||settled?"compact":"")+'"><div class="g8-row"><span class="g8-status '+E(s.state)+'">'+E(s.state==="unverified"?(personal?"Optional photo needs review":s.verification==="friend"?"Awaiting friend confirmation":labels[s.state]):labels[s.state]||s.state)+'</span><span class="g8-badge">'+(s.comeback_of?"Comeback":personal?"Personal":pledgeActive(r)?"Pledged":"Pledge pending")+'</span></div><h2>'+E(s.name||r.name||names[s.activity])+'</h2><p class="g8-session-time">'+(r.flexible?'<span>Flexible personal activity · '+(s.state==="completed"?"self-reported":"at your own pace")+'</span>':tm(s.opens_at,zone)+' <span>to</span> '+tm(s.closes_at,zone))+'</p>'+(s.state==="unverified"?'<p class="g8-help">'+(personal?"Your optional photo was inconclusive. You can still use Quick Done or retry the optional check from activity details.":s.verification==="friend"?"Your friend’s matching reply is needed. A missing reply is not completion. No photo is required for this agreed method.":"This photo did not give enough activity context. Try brighter light and a clearer view of your activity. No automatic penalty is added; the related alert stays on hold.")+'</p>':"")+button(action,a,s.id,main||!settled?"primary":"outline")+(!settled?link("Change plans","changes",s.id):"")+(main?"":'<div class="g8-context-coach">'+mascot("tiny",s.state==="rest"?"rest":s.state==="completed"?"complete":"idle")+link("Talk it through","coach",s.id)+'</div>')+'</article>';
+    const stateLabel=s.state==="unverified"?(personal?"Optional photo needs review":s.verification==="friend"?"Awaiting friend confirmation":labels[s.state]):labels[s.state]||s.state;
+    const badge=s.comeback_of?"Comeback":personal?"Personal":pledgeActive(r)?"Pledged":"Pledge pending";
+    const info='<div class="g8-row"><span class="g8-status '+E(s.state)+'">'+E(stateLabel)+'</span><span class="g8-badge">'+badge+'</span></div><h2>'+E(s.name||r.name||names[s.activity]||"Activity")+'</h2><p class="g8-session-time">'+(r.flexible?'<span>Flexible personal activity · '+(s.state==="completed"?"self-reported":"at your own pace")+'</span>':tm(s.opens_at,zone)+' <span>to</span> '+tm(s.closes_at,zone))+'</p>';
+    const explanation=s.state!=="unverified"?"":'<p class="g8-help">'+(personal?"Your optional photo was inconclusive. You can still use Quick Done or retry the optional check from activity details.":s.verification==="friend"?"Your friend’s matching reply is needed. A missing reply is not completion. No photo is required for this agreed method.":"This photo did not give enough activity context. Try brighter light and a clearer view of your activity. No automatic penalty is added; the related alert stays on hold.")+'</p>';
+    const change=settled?"":link("Change plans","changes",s.id);
+    if(main){
+      const completed=s.state==="completed";
+      const leading=completed||a==="done"?'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>':a==="capture"?'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="3"/></svg>':icon("plan");
+      return '<article class="g8-session g8-primary-session" data-state="'+E(s.state)+'"><div class="g8-activity-copy">'+info+explanation+change+'</div>'+button('<span class="g8-activity-action-icon">'+leading+'</span><span>'+action+'</span>'+icon("arrow"),a,s.id,"primary")+'</article>';
+    }
+    return '<article class="g8-session '+(small||settled?"compact":"")+'">'+info+explanation+button(action,a,s.id,settled?"outline":"primary")+change+'<div class="g8-context-coach">'+mascot("tiny",s.state==="rest"?"rest":s.state==="completed"?"complete":"idle")+link("Talk it through","coach",s.id)+'</div></article>';
+  }
+  const todaySelection=new Map();
+  const todayPriority={in_progress:0,awaiting_response:1,unverified:2,open:3,scheduled:4,rest:5,completed:6,missed:7,skipped:7};
+  function todaySchedule(list=daySessions(day)) {
+    return list.filter(s=>!(routine(s.routine_id)||{}).flexible).sort((a,b)=>String(a.opens_at).localeCompare(b.opens_at));
+  }
+  function preferredActivity(scheduled) {
+    return scheduled.find(s=>s.id===todaySelection.get(day))||scheduled.reduce((best,s)=>!best||(todayPriority[s.state]??99)<(todayPriority[best.state]??99)?s:best,null);
+  }
+  function activityArt(s) {
+    const r=routine(s.routine_id)||{},kind=r.photo_context||s.activity||r.activity;
+    const activity=["gym","run","walk","home"].includes(kind)?kind:"";
+    // Keep the artwork stable for this occurrence when switching tabs, refreshing or moving it.
+    const occurrence=String(s.id||s.opens_at||"");
+    let variant=0;
+    for(const character of occurrence)variant=(variant+character.charCodeAt(0))%2;
+    return {activity,variant:variant?"editorial":"original"};
+  }
+  function activityDeck(s,scheduled,nextUp,slide) {
+    const index=scheduled.indexOf(s),multiple=scheduled.length>1,art=activityArt(s);
+    const control=(direction,label,disabled)=>'<button type="button" class="g8-activity-arrow '+(direction<0?"previous":"next")+'" '+attr("activity-slide",String(direction))+' aria-label="'+label+'"'+(disabled?" disabled":"")+'>'+icon("arrow")+'</button>';
+    const caption=(index+1)+" of "+scheduled.length;
+    return '<section class="g8-activity-deck" aria-label="'+(nextUp?"Upcoming activity":"Planned activities")+'" data-activity="'+art.activity+'" data-art="'+art.variant+'" data-slide="'+(slide||"")+'">'+(art.activity?'<div class="g8-activity-backdrop" aria-hidden="true"><span class="g8-activity-image"></span></div>':"")+(nextUp?'<p class="g8-up-next">Up next · '+E(dateText(sd(s)))+'</p>':"")+'<div class="g8-activity-photo" aria-hidden="true"'+(multiple?' data-swipe-activity="true"':'')+'>'+(art.activity?'<span class="g8-activity-image"></span>':icon("plan"))+'</div>'+(multiple?'<div class="g8-activity-controls" role="group" aria-label="Choose an activity">'+control(-1,"Previous activity",index===0)+'<span>'+caption+'</span>'+control(1,"Next activity",index===scheduled.length-1)+'</div>':"")+sessionCard(s,false,true)+'</section>';
+  }
+  function todayFocus(scheduled,hasFlexible,slide,upcoming) {
+    const selected=preferredActivity(scheduled);
+    if(selected)todaySelection.set(day,selected.id);
+    const primary=selected||upcoming;
+    const panel=primary?activityDeck(primary,selected?scheduled:[upcoming],!!upcoming,slide):'<section class="g8-day-off"><h2>'+((S().rest||{}).active?"Room to rest.":"A little breathing room.")+'</h2><p>No scheduled session on this day.</p>'+(!hasFlexible?button("Plan my next activity","nav","plan","primary"):link("Review my plan","nav","plan"))+'</section>';
+    return panel+companionCard(primary);
+  }
+  function moveActivity(direction,restoreFocus=false) {
+    const focus=$(".g8-today-focus");
+    if(busy||tab!=="today"||!focus)return;
+    const scheduled=todaySchedule();
+    const selected=preferredActivity(scheduled),index=scheduled.indexOf(selected),next=scheduled[index+direction];
+    if(!selected||!next)return;
+    todaySelection.set(day,next.id);
+    focus.innerHTML=todayFocus(scheduled,false,direction<0?"back":"forward");
+    observeCoachScene();
+    if(restoreFocus){
+      const target=focus.querySelector('.g8-activity-arrow[data-id="'+direction+'"]:not(:disabled)')||focus.querySelector(".g8-activity-arrow:not(:disabled)");
+      if(target)target.focus();
+    }
+    const status=$("#g8-activity-position");
+    if(status)status.textContent=(next.name||(routine(next.routine_id)||{}).name||"Activity")+", "+(index+direction+1)+" of "+scheduled.length;
   }
   function today() {
-    const list=daySessions(day),rank={in_progress:0,awaiting_response:1,unverified:2,open:3,scheduled:4,rest:5,completed:6,missed:7,skipped:7};
-    const scheduled=list.filter(s=>!(routine(s.routine_id)||{}).flexible);
-    scheduled.sort((a,b)=>(rank[a.state]??99)-(rank[b.state]??99)||String(a.opens_at).localeCompare(b.opens_at));
+    const list=daySessions(day),scheduled=todaySchedule(list);
     const personal=routines().filter(r=>!r.archived&&r.mode==="personal"&&r.flexible),pending=(S().outbox||[]).filter(m=>["prepared","queued","held","pending"].includes(m.status)&&m.kind!=="invite");
-    const active=scheduled.find(s=>!["completed","missed","skipped","cancelled"].includes(s.state));
-    const upcoming=day===key(new Date())&&!active?sessions().filter(s=>sd(s)>day&&s.state==="scheduled").sort((a,b)=>String(a.opens_at).localeCompare(b.opens_at))[0]:null;
-    const primary=active||upcoming||scheduled[0],other=scheduled.filter(s=>s!==primary),mainPersonal=!primary?(personal.find(r=>!list.some(s=>s.routine_id===r.id&&s.state==="completed"))||personal[0]):null;
+    const upcoming=!scheduled.length&&day===key(new Date())?sessions().filter(s=>sd(s)>day&&s.state==="scheduled").sort((a,b)=>String(a.opens_at).localeCompare(b.opens_at))[0]:null;
+    const mainPersonal=!scheduled.length&&!upcoming?(personal.find(r=>!list.some(s=>s.routine_id===r.id&&s.state==="completed"))||personal[0]):null;
     const personalRows=personal.map(r=>personalActivityRow(r,list,mainPersonal)).join("");
-    return dateStrip()+'<div class="g8-section-head"><h2>Today’s plan</h2></div>'+(upcoming?'<p class="g8-up-next">Up next · '+E(dateText(sd(upcoming)))+'</p>':"")+(primary?sessionCard(primary,false,true):'<section class="g8-day-off"><h2>'+((S().rest||{}).active?"Room to rest.":"A little breathing room.")+'</h2><p>No scheduled session on this day.</p>'+(!mainPersonal?button("Plan my next activity","nav","plan","primary"):link("Review my plan","nav","plan"))+'</section>')+(other.length?'<div class="g8-section-head"><h3>Also in your plan</h3></div>'+other.map(s=>'<button class="g8-list-row" data-act="session" data-id="'+E(s.id)+'"><span><strong>'+E(s.name||(routine(s.routine_id)||{}).name)+'</strong><small>'+tm(s.opens_at,(routine(s.routine_id)||{}).timezone)+' · '+E(labels[s.state]||s.state)+'</small></span>'+icon("arrow")+'</button>').join(""):"")+companionCard(primary)+planCheckins()+(pending.length?'<button class="g8-attention" data-act="messages">'+icon("arrow")+'<span>Review a pending friend message<small>Correct a mistake before it is sent.</small></span></button>':"")+(personal.length?'<div class="g8-section-head"><h3>At your own pace</h3><span>Personal</span></div>'+personalRows:"")+'<div class="g8-section-head"><h3>Days you showed up</h3>'+link("See progress","nav","progress")+'</div><div class="g8-segments">'+activityFilterButton("All activity","all")+activityFilterButton("Pledged","pledged")+'</div>'+monthGrid()+'<button class="g8-review-link" data-act="weekly"><strong>A week to learn from</strong><span>Commitments, comebacks and one useful next step '+icon("arrow")+'</span></button>';
+    return dateStrip()+'<div class="g8-today-focus">'+todayFocus(scheduled,!!mainPersonal,"",upcoming)+'</div><span id="g8-activity-position" class="g8-sr" role="status" aria-live="polite"></span>'+planCheckins()+(pending.length?'<button class="g8-attention" data-act="messages">'+icon("arrow")+'<span>Review a pending friend message<small>Correct a mistake before it is sent.</small></span></button>':"")+(personal.length?'<div class="g8-section-head"><h3>At your own pace</h3><span>Personal</span></div>'+personalRows:"")+'<div class="g8-section-head"><h3>Days you showed up</h3>'+link("See progress","nav","progress")+'</div><div class="g8-segments">'+activityFilterButton("All activity","all")+activityFilterButton("Pledged","pledged")+'</div>'+monthGrid()+'<button class="g8-review-link" data-act="weekly"><strong>A week to learn from</strong><span>Commitments, comebacks and one useful next step '+icon("arrow")+'</span></button>';
   }
-  function plan() { return '<div class="g8-page-heading"><h1>My plan</h1><p>Make it fit your actual week.</p></div><div class="g8-section-head"><h2>Your routines</h2>'+link("Add activity","routine")+'</div>'+routines().filter(r=>!r.archived).map(r=>'<article class="g8-routine"><div class="g8-row"><span class="g8-badge">'+(r.mode==="pledged"?(pledgeActive(r)?"Pledged":"Pledge pending"):"Personal")+(r.flexible?" · Flexible":"")+'</span>'+link("Edit activity","routine",r.id)+'</div><h2>'+E(r.name)+'</h2><p>'+E(r.goal||"")+'</p>'+(r.slots||[]).map(sl=>'<div class="g8-slot"><strong>'+days[sl.day]+'</strong><span>'+E(wallTime(sl.start))+'–'+E(wallTime(sl.end))+'</span></div>').join("")+(!r.flexible?button("Edit schedule","schedule",r.id,"outline"):"")+(r.reason?'<blockquote>“'+E(r.reason)+'”</blockquote>':"")+'<div class="g8-row">'+link("Protected rest","rest",r.id)+link("Archive","archive",r.id)+'</div></article>').join("")+'<div class="g8-section-head"><h2>Friend agreements</h2>'+link("Add pledge","agreement")+'</div>'+(agreements().length?agreements().map(g=>'<button class="g8-list-row" data-act="agreement" data-id="'+E(g.id)+'"><span><strong>'+E(g.name)+'</strong><small>'+money(g.amount_rupees)+' per extra miss · '+E(g.recipient_status||g.status)+'</small></span>'+icon("arrow")+'</button>').join(""):'<p class="g8-help">A pledge is optional. Your routines work without it.</p>')+restoredAgreementHistory(); }
+  function shiftDay(date,offset) {
+    const changed=fromKey(date);
+    changed.setDate(changed.getDate()+offset);
+    return key(changed);
+  }
+  function plannerDates(date) {
+    if(plannerRange==="month")return datesInMonth(fromKey(date));
+    const monday=shiftDay(date,-((fromKey(date).getDay()+6)%7));
+    return Array.from({length:7},(_,i)=>shiftDay(monday,i));
+  }
+  function stepPlanner(direction) {
+    if(plannerRange==="week")return shiftDay(plannerDay,direction*7);
+    const date=fromKey(plannerDay);
+    const last=new Date(date.getFullYear(),date.getMonth()+direction+1,0).getDate();
+    return key(new Date(date.getFullYear(),date.getMonth()+direction,Math.min(date.getDate(),last)));
+  }
+  function plannerLimit(active) {
+    const now=(data||{}).now||new Date();
+    const anchors=active.filter(r=>!r.flexible).map(r=>localDay(now,r.schedule_timezone||r.timezone)).sort();
+    // The local schedule engine currently materializes 35 days ahead.
+    return shiftDay(anchors[0]||key(new Date(now)),35);
+  }
+  function plannerPeriod(dates) {
+    if(plannerRange==="month")return fromKey(dates[0]).toLocaleDateString("en-GB",{month:"long",year:"numeric"});
+    const short=k=>fromKey(k).toLocaleDateString("en-GB",{day:"numeric",month:"short"});
+    return short(dates[0])+" – "+short(dates[6]);
+  }
+  function plannerRow(s) {
+    const r=routine(s.routine_id)||{}, range=tm(s.opens_at,r.timezone)+" – "+tm(s.closes_at,r.timezone);
+    return '<button type="button" class="g8-list-row" '+attr("session",s.id)+'><span><strong>'+E(s.name||r.name)+'</strong><small>'+E(range)+' · '+(s.mode==="pledged"?"Pledged":"Personal")+'</small></span><span class="g8-planner-status">'+E(labels[s.state]||s.state)+'</span>'+icon("arrow")+'</button>';
+  }
+  function plannerAgenda(dates,byDay,lastKnown) {
+    const chosen=byDay.get(plannerDay)||[];
+    const label=plannerRange==="month"?"Rest of this month":"Rest of this week";
+    const remaining=dates.filter(k=>k!==plannerDay&&byDay.has(k));
+    const selected=chosen.length?chosen.map(plannerRow).join(""):'<p class="g8-help">'+(plannerDay>lastKnown?"Scheduled sessions for this date will appear closer to the day.":"No scheduled sessions on this day.")+'</p>';
+    return '<section class="g8-planner-agenda" aria-label="Scheduled sessions"><h2>'+E(dateText(plannerDay))+'</h2>'+selected+
+      '<h2>'+label+'</h2>'+(remaining.length?remaining.map(k=>'<section class="g8-planner-group"><h3>'+E(dateText(k))+'</h3>'+byDay.get(k).map(plannerRow).join("")+'</section>').join(""):'<p class="g8-help">No other scheduled sessions in this '+plannerRange+'.</p>')+'</section>';
+  }
+  function plannerCalendar(active) {
+    const lastKnown=plannerLimit(active), dates=plannerDates(plannerDay), monthly=plannerRange==="month", nowKey=key(new Date());
+    const byDay=groupSessions(sessions().filter(s=>s.state!=="cancelled"&&(s.slot_id||!(routine(s.routine_id)||{}).flexible)));
+    const options=["week","month"].map(range=>'<button type="button" '+attr("planner-range",range)+' aria-pressed="'+(range===plannerRange)+'">'+(range==="week"?"Week":"Month")+'</button>').join("");
+    const arrows=[-1,1].map(direction=>{
+      const action=direction<0?"planner-prev":"planner-next", text=direction<0?"Previous":"Next";
+      const target=plannerDates(stepPlanner(direction));
+      return '<button type="button" class="g8-button icon" '+attr(action)+' aria-label="'+text+' '+plannerRange+', '+E(plannerPeriod(target))+'"'+(target[0]>lastKnown?" disabled":"")+'>'+(direction<0?"‹":"›")+'</button>';
+    });
+    const cells=dates.map((k,index)=>{
+      const count=(byDay.get(k)||[]).length, selected=k===plannerDay, calendarDay=Number(k.slice(-2));
+      const unavailable=k>lastKnown&&!count;
+      const subtitle=unavailable?"Available later":count+" scheduled";
+      const content=(monthly?"":'<small>'+days[index]+'</small>')+'<strong>'+calendarDay+'</strong>'+(count?'<span class="g8-planner-count">'+count+'</span>':"");
+      return '<button type="button" class="g8-planner-date" '+attr("planner-day",k)+' aria-label="'+E(dateText(k)+", "+subtitle)+'" aria-pressed="'+selected+'"'+(k===nowKey?' aria-current="date"':'')+(unavailable?" disabled":"")+'>'+content+'</button>';
+    }).join("");
+    const notice=dates[dates.length-1]>lastKnown?'<p class="g8-help">Schedule shown through '+E(dateText(lastKnown))+'. Later dates appear as they get closer.</p>':"";
+    return '<section class="g8-planner" aria-label="Calendar planner"><div class="g8-segments" role="group" aria-label="Calendar view">'+options+'</div><div class="g8-month-head">'+arrows[0]+'<strong>'+E(plannerPeriod(dates))+'</strong>'+arrows[1]+'</div><div class="g8-grid-scroll"><div class="g8-month g8-planner-days '+plannerRange+'">'+(monthly?monthPadding(dates[0]):"")+cells+'</div></div>'+notice+plannerAgenda(dates,byDay,lastKnown)+'</section>';
+  }
+  function routineSummary(r) {
+    return '<article class="g8-routine"><div class="g8-row"><span class="g8-badge">'+(r.mode==="pledged"?(pledgeActive(r)?"Pledged":"Pledge pending"):"Personal")+(r.flexible?" · Flexible":"")+'</span>'+link("Edit activity","routine",r.id)+'</div><h3>'+E(r.name)+'</h3>'+(r.goal?'<p>'+E(r.goal)+'</p>':"")+
+      (r.flexible?(r.weekly_target?'<p>'+E(r.weekly_target)+' sessions each week · Any day</p>':'<p>Any day</p>'):(r.slots||[]).map(sl=>'<div class="g8-slot"><strong>'+days[sl.day]+'</strong><span>'+E(wallTime(sl.start))+'–'+E(wallTime(sl.end))+'</span></div>').join("")+button("Edit schedule","schedule",r.id,"outline"))+
+      (r.reason?'<blockquote>“'+E(r.reason)+'”</blockquote>':"")+'<div class="g8-row">'+link("Protected rest","rest",r.id)+link("Archive","archive",r.id)+'</div></article>';
+  }
+  function plan() {
+    const active=routines().filter(r=>!r.archived);
+    return '<div class="g8-page-heading g8-planner-heading"><h1>Your schedule</h1>'+(active.length?link("Edit routines","planner-routines"):link("Add activity","routine"))+'</div>'+plannerCalendar(active)+
+      '<div class="g8-section-head"><h2 id="g8-planner-routines" tabindex="-1">Your routines</h2>'+(active.length?link("Add activity","routine"):"")+'</div>'+(active.length?active.map(routineSummary).join(""):'<p class="g8-help">Add an activity to start planning.</p>')+
+      '<div class="g8-section-head"><h2>Friend agreements</h2>'+link("Add pledge","agreement")+'</div>'+(agreements().length?agreements().map(g=>'<button type="button" class="g8-list-row" '+attr("agreement",g.id)+'><span><strong>'+E(g.name)+'</strong><small>'+money(g.amount_rupees)+' per extra miss · '+E(g.recipient_status||g.status)+'</small></span>'+icon("arrow")+'</button>').join(""):'<p class="g8-help">A pledge is optional. Your routines work without it.</p>')+restoredAgreementHistory();
+  }
   function progress() {
-    const list=monthSessions(),done=list.filter(s=>s.state==="completed"),personal=done.filter(s=>s.mode==="personal"),pledged=done.filter(s=>s.mode==="pledged"),filter=activityFilter();
-    return '<div class="g8-page-heading"><h1>Progress</h1><p>Every day has its own story.</p></div><label>Show activity<select id="g8-progress-filter" name="progress_filter"><option value="all" '+(filter==="all"?"selected":"")+'>All activity</option><option value="pledged" '+(filter==="pledged"?"selected":"")+'>Pledged activity</option>'+routines().map(r=>'<option value="'+E(r.id)+'" '+(filter===r.id?"selected":"")+'>'+E(r.name)+(r.archived?' · archived':'')+'</option>').join("")+'</select></label>'+monthGrid()+'<p class="g8-help">Counts and day details follow this month and activity choice. A personal walk and a missed gym session stay separate.</p><div class="g8-totals"><div><strong>'+pledged.length+'</strong><span>Pledged completed this month</span></div><div><strong>'+personal.length+'</strong><span>Personal logged this month</span></div></div>'+button("Review this week","weekly",null,"outline")+'<div class="g8-section-head"><h2>Sessions this month</h2></div>'+(list.filter(s=>sd(s)<=key(new Date())).slice().sort((a,b)=>String(b.opens_at).localeCompare(a.opens_at)).map(s=>'<button class="g8-list-row" data-act="session" data-id="'+E(s.id)+'"><span><strong>'+E(s.name||(routine(s.routine_id)||{}).name)+'</strong><small>'+E(sd(s))+' · '+E(labels[s.state]||s.state)+'</small></span>'+icon("arrow")+'</button>').join("")||'<p>No sessions recorded for this month and activity.</p>')+restoredLedgerHistory()+link("View friend messages","messages"); }
+    const list=monthSessions(), stats=dayOutcome(list), filter=activityFilter(), binary=filter==="pledged";
+    const recent=list.filter(s=>sd(s)<=key(new Date())).sort((a,b)=>String(b.opens_at).localeCompare(a.opens_at));
+    return '<div class="g8-progress"><div class="g8-page-heading"><h1>Your consistency</h1></div><p class="g8-progress-metric"><strong>'+(binary?stats.verified:stats.done)+'</strong><span>'+(binary?"Verified pledged sessions":"Sessions completed")+'</span></p>'+
+      '<div class="g8-segments" role="group" aria-label="Activity filter">'+activityFilterButton("All activity","all")+activityFilterButton("Pledged","pledged")+'</div>'+monthGrid(list)+
+      (routines().length?'<label>Filter by activity<select id="g8-progress-filter" name="progress_filter"><option value="all" '+(filter==="all"?"selected":"")+'>All activity</option><option value="pledged" '+(binary?"selected":"")+'>Pledged activity</option>'+routines().map(r=>'<option value="'+E(r.id)+'" '+(filter===r.id?"selected":"")+'>'+E(r.name)+(r.archived?" · archived":"")+'</option>').join("")+'</select></label>':"")+
+      button("Review this week","weekly",null,"outline")+'<div class="g8-section-head"><h2>Sessions this month</h2></div>'+(recent.map(s=>'<button type="button" class="g8-list-row" '+attr("session",s.id)+'><span><strong>'+E(s.name||(routine(s.routine_id)||{}).name)+'</strong><small>'+E(dateText(sd(s)))+' · '+E(labels[s.state]||s.state)+'</small></span>'+icon("arrow")+'</button>').join("")||'<p>No sessions recorded for this month and activity.</p>')+restoredLedgerHistory()+link("View friend messages","messages")+'</div>';
+  }
+  function openDayOutcome(date) {
+    const list=progressSessions(daySessions(date)), stats=dayOutcome(list), binary=activityFilter()==="pledged";
+    const counts=[["Scheduled",stats.planned],["Completed",binary?stats.verified:stats.done]];
+    if(binary)counts.push(["Eligible pledged sessions",stats.eligible],["Eligible sessions kept",stats.kept]);
+    const statuses=[["Missed or skipped",stats.missed],["Protected rest",stats.rest],["Needs review",stats.uncertain]].filter(([,n])=>n>0);
+    const summary='<dl class="g8-day-counts">'+counts.concat(statuses).map(([label,n])=>'<div><dt>'+label+'</dt><dd>'+n+'</dd></div>').join("")+'</dl>';
+    const rows=list.map(s=>'<button type="button" class="g8-list-row" '+attr("session",s.id)+'><span><strong>'+E(s.name||(routine(s.routine_id)||{}).name)+'</strong><small>'+E(labels[s.state]||s.state)+(s.state==="completed"?' · '+E(completionLabel(s.completion_source||s.mode)):"")+'</small></span>'+icon("arrow")+'</button>').join("");
+    const note=date>key(new Date())?'<p class="g8-help">This date is in the future.</p>':"";
+    open(dateText(date),note+summary+(rows||'<p>No activity recorded for this day and activity choice.</p>')+button("View date in planner","planner-open-date",date,"outline"));
+  }
   function retentionOptions() {
     const saved = Number(P().retention_days);
     const selected = Number.isInteger(saved) && saved >= 1 && saved <= 365 ? saved : 30;
@@ -577,8 +722,98 @@
     }catch(e){if(epoch!==coachEpoch||pendingCoach!==turn||!coachOpen||document.hidden)return;pendingCoach=null;clearCoachDraft();coachMode="offline";coachModeKnown=true;coachNotice=e.message||"GnaniAI could not reply. Offline planning is available; check GnaniAI settings before trying again.";voiceState="Ready";voiceFeedback();updateProviderStatus();notice(coachNotice,true);}
   }
   async function mutate(path,body) {await api(path,body);render();}
-  function describePlan() {open("Describe your week",'<form id="g8-describe"><label>What would you like to make time for?<textarea name="text" required maxlength="1500" placeholder="Gym Monday, Wednesday and Friday, 5 to 6 pm. Walking whenever I can, personal."></textarea></label>'+button("Speak my week","describe-talk",null,"outline")+button("Cancel recording","describe-cancel",null,"text")+'<p class="g8-help" data-description-speech role="status">You can type or speak. Check the text before reviewing it.</p><button type="button" class="g8-button text" data-act="describe-use" hidden>Use what I heard</button><p class="g8-help">We will show editable drafts and ask about missing details. Nothing becomes a pledge without your review.</p><p class="g8-error" role="alert"></p><button class="g8-button primary">Review what I wrote</button></form>');}
-  function parsedPlan(result) {parsedDrafts=result.drafts||[];open("What I understood",'<p>'+E(result.understanding||"Review each activity before saving it.")+'</p>'+((result.questions||[]).length?'<ul class="g8-help">'+result.questions.map(q=>'<li>'+E(q)+'</li>').join("")+'</ul>':"")+parsedDrafts.map((r,i)=>'<div class="g8-list-row"><span><strong>'+E(r.name)+'</strong><small>'+E(r.flexible?"Flexible · personal":(r.slots||[]).map(s=>days[s.day]+" "+wallTime(s.start)+"–"+wallTime(s.end)).join(", ")||"Days or time need your input")+'</small></span>'+button("Review","parsed-routine",String(i),"outline")+'</div>').join("")+button("Write another description","describe-plan",null,"text"));}
+  function describePlan() {
+    open("Tell us your usual week",'<form id="g8-describe"><p>Say it or type it. You’ll see a draft before anything goes on your calendar.</p><label>Your words<textarea name="text" required maxlength="1500" placeholder="Gym Monday, Wednesday and Friday at half past five. I also walk three times a week."></textarea></label>'+button("Speak my week","describe-talk",null,"outline")+button("Cancel recording","describe-cancel",null,"text")+'<p class="g8-help" data-description-speech role="status">You can check and edit the words before using them.</p><button type="button" class="g8-button text" data-act="describe-use" hidden>Use what I heard</button><p class="g8-error" role="alert"></p><button class="g8-button primary">Make a weekly draft</button>'+link("Choose days myself","weekly-manual")+'</form>');
+  }
+  function weeklyFields(draft,index) {
+    const selectedDays=draft.days||[];
+    const options=draft.time_options||[];
+    const scheduledHidden=draft.flexible?" hidden":"", flexibleHidden=draft.flexible?"":" hidden";
+    return '<fieldset class="g8-week-activity" data-week-activity="'+index+'"><legend>Activity '+(index+1)+'</legend>'+
+      '<label>Activity name<input name="name" required maxlength="80" value="'+E(draft.name||"")+'" placeholder="Evening gym"></label>'+
+      '<label>Activity type<select name="activity">'+Object.entries(names).map(([id,name])=>'<option value="'+id+'"'+(id===draft.activity?' selected':'')+'>'+E(name)+'</option>').join("")+'</select></label>'+
+      '<div data-week-context'+(draft.activity==="custom"?"":" hidden")+'><label>Activity setting<select name="photo_context">'+["home","gym","walk","run"].map(id=>'<option value="'+id+'">'+E(names[id])+'</option>').join("")+'</select></label></div>'+
+      check("flexible","Flexible weekly goal",draft.flexible)+
+      '<div data-week-goal'+flexibleHidden+'><label>Sessions per week <small>(optional)</small><input type="number" name="weekly_target" min="1" max="21" value="'+E(draft.weekly_target||"")+'"></label><p class="g8-help">Log a session whenever it fits. This goal has no scheduled deadline.</p></div>'+
+      '<div data-week-scheduled'+scheduledHidden+'><fieldset class="g8-week-days"><legend>Repeating days</legend><div>'+days.map((name,day)=>'<label><input type="checkbox" name="weekday" value="'+day+'"'+(selectedDays.includes(day)?' checked':'')+'><span>'+name+'</span></label>').join("")+'</div></fieldset>'+
+      (options.length>1?'<label>Morning or evening?<select name="time_option"><option value="">Choose the time you meant</option>'+options.map((option,i)=>'<option value="'+i+'" data-start="'+E(option.start)+'" data-end="'+E(option.end||"")+'">'+E(wallTime(option.start))+(option.end?' – '+E(wallTime(option.end)):' '+(option.start<'12:00'?'· Morning':'· Evening'))+'</option>').join("")+'</select></label>':"")+
+      '<div class="g8-week-time"><label>Starts<input type="time" name="start" value="'+E(draft.start||"")+'"></label><label>Ends <small>(optional)</small><input type="time" name="end" value="'+E(draft.end||"")+'"></label></div><p class="g8-help">A blank end time uses a one-hour session. Change the end time whenever you need to.</p></div></fieldset>';
+  }
+  function weeklyReview(result) {
+    const drafts=result.drafts||[];
+    const questions=result.questions||[];
+    if(!drafts.length){
+      open("Let’s choose an activity",'<p>'+E(questions[0]||"Add an activity and set its usual days.")+'</p>'+button("Choose days myself","weekly-manual",null,"primary")+link("Edit my words","describe-plan"));
+      return;
+    }
+    const previousWords=result.source_text?'<details class="g8-week-source"><summary>Your words</summary><p>'+E(result.source_text)+'</p></details>':"";
+    const unparsed=result.unparsed||[];
+    open("Your repeating week",'<form id="g8-week-review"><p>Check the days and times. These activities repeat each week as personal routines.</p>'+previousWords+
+      (questions.length?'<details class="g8-week-source"><summary>What needs checking</summary><ul>'+questions.map(question=>'<li>'+E(question)+'</li>').join("")+'</ul></details>':"")+
+      '<section class="g8-week-preview" aria-label="Weekly calendar preview" data-week-preview></section>'+drafts.map(weeklyFields).join("")+
+      (unparsed.length?'<p class="g8-help">Add any activities that are still missing.</p>'+button("Add an activity","week-review-add",null,"outline"):"")+
+      (result.source_text?link("Edit my words","describe-plan"):"")+'<p class="g8-error" role="alert"></p><button class="g8-button primary">Save repeating week</button></form>',"g8-week-review-sheet");
+    const form=$("#g8-week-review");
+    form.dataset.operationKey=Array.from(crypto.getRandomValues(new Uint32Array(4)),n=>n.toString(16).padStart(8,"0")).join("");
+    form.dataset.fromDescription=result.source_text?"true":"false";
+    form.querySelectorAll("[data-week-goal],[data-week-scheduled],[data-week-context]").forEach(section=>showWeekSection(section,!section.hidden));
+    form.addEventListener("input",()=>displayWeekPreview(form));
+    displayWeekPreview(form);
+  }
+  function showWeekSection(section,show) {
+    section.hidden=!show;
+    section.querySelectorAll("input,select").forEach(control=>{control.disabled=!show;});
+  }
+  function weekFieldChanged(input) {
+    const card=input.closest("[data-week-activity]");
+    if(!card)return;
+    if(input.name==="flexible"){
+      showWeekSection(card.querySelector("[data-week-goal]"),input.checked);
+      showWeekSection(card.querySelector("[data-week-scheduled]"),!input.checked);
+    }
+    if(input.name==="activity")showWeekSection(card.querySelector("[data-week-context]"),input.value==="custom");
+    if(input.name==="time_option"){
+      const option=input.options[input.selectedIndex];
+      card.querySelector('[name="start"]').value=option.dataset.start||"";
+      card.querySelector('[name="end"]').value=option.dataset.end||"";
+    }
+    displayWeekPreview(card.form);
+  }
+  function addWeekHour(start) {
+    const hour=(Number(start.slice(0,2))+1)%24;
+    return String(hour).padStart(2,"0")+start.slice(2);
+  }
+  function weeklyChoices(form) {
+    return Array.from(form.querySelectorAll("[data-week-activity]"),card=>{
+      const field=name=>card.querySelector('[name="'+name+'"]');
+      const name=field("name").value.trim(), activity=field("activity").value, flexible=field("flexible").checked;
+      const start=field("start").value, end=field("end").value||(start?addWeekHour(start):"");
+      const selectedDays=Array.from(card.querySelectorAll('[name="weekday"]:checked'),input=>Number(input.value));
+      const weeklyTarget=flexible&&field("weekly_target").value?Number(field("weekly_target").value):null;
+      return {name,activity,photoContext:activity==="custom"?field("photo_context").value:activity,flexible,selectedDays,start,end,weeklyTarget};
+    });
+  }
+  function displayWeekPreview(form) {
+    const choices=weeklyChoices(form);
+    const rows=days.map((day,i)=>{
+      const matches=choices.filter(choice=>!choice.flexible&&choice.selectedDays.includes(i));
+      if(!matches.length)return "";
+      return '<div><strong>'+day+'</strong><span>'+matches.map(choice=>E(choice.name||names[choice.activity])+" · "+(choice.start?E(wallTime(choice.start)+"–"+wallTime(choice.end)):"Choose a time")).join("<br>")+'</span></div>';
+    }).join("");
+    const flexible=choices.filter(choice=>choice.flexible).map(choice=>E(choice.name||names[choice.activity])+(choice.weeklyTarget?' · '+E(choice.weeklyTarget)+' per week':'')).join("<br>");
+    form.querySelector("[data-week-preview]").innerHTML='<h3>Weekly calendar</h3>'+(rows||'<p class="g8-help">Choose days to see scheduled activities here.</p>')+(flexible?'<div><strong>Flexible</strong><span>'+flexible+'</span></div>':"");
+  }
+  function reviewedWeek(form) {
+    const timezone=Intl.DateTimeFormat().resolvedOptions().timeZone||"Asia/Kolkata";
+    return weeklyChoices(form).map(choice=>{
+      const {name,activity,photoContext,flexible,selectedDays,start,end,weeklyTarget}=choice;
+      if(!name)throw Error("Enter an activity name.");
+      if(!flexible&&!selectedDays.length)throw Error("Choose repeating days for "+name+".");
+      if(!flexible&&!start)throw Error("Choose a start time for "+name+".");
+      return {name,activity,photo_context:photoContext,mode:"personal",flexible,timezone,reminders:false,weekly_target:weeklyTarget,
+        slots:flexible?[]:selectedDays.map(day=>({day,start,end}))};
+    });
+  }
   function skipDescription(s) {if(s.financial_exempt||s.comeback_of)return "This is a comeback attempt. Skipping it does not add a second penalty. The original miss and amount stay recorded.";const r=routine(s.routine_id)||{},g=agreements().find(g=>g.id===r.agreement_id||g.routine_ids&&g.routine_ids.includes(r.id));if(!g||g.recipient_status!=="accepted")return "This records the session as skipped. There is no accepted financial agreement for this session. Your reason stays private.";const used=Number(g.miss_count||0),allowed=Number(g.allowed_misses||0);return used<allowed?"This uses one allowed miss. You will have "+Math.max(0,allowed-used-1)+" remaining in this period. Your reason stays private.":"This is beyond your allowance and adds "+money(g.amount_rupees)+" under "+g.name+". The period total becomes "+money(Number(g.period_total||0)+Number(g.amount_rupees))+". The related message can be reviewed for five minutes before it is eligible to send.";}
   function editAgreement(id) {const g=agreement(id);agreementForm();const f=$("#g8-agreement");if(!f||!g)return;const hidden=document.createElement("input");hidden.type="hidden";hidden.name="id";hidden.value=id;f.appendChild(hidden);for(const k of ["name","allowance_mode","allowed_misses","amount_rupees","period","recipient_name","recipient_phone","upi_id","notification_mode","digest_time","digest_day"]){if(f.elements[k])f.elements[k].value=g[k]==null?"":g[k];}f.elements.positive_summary.checked=!!g.positive_summary;f.elements.auto_digest.checked=g.auto_digest===true;agreementVisibility(f);Array.from(f.querySelectorAll('[name="routine_ids"]')).forEach(n=>n.checked=(g.routine_ids||[]).includes(n.value));const p=document.createElement("p");p.className="g8-help";p.textContent="Accepted terms change prospectively and need fresh friend acceptance. Historical outcomes remain unchanged.";f.insertBefore(p,f.firstChild);}
   function notificationRoute(initial = false) {
@@ -606,13 +841,44 @@
   }
   function confirmPanel(title,text,callback){const saved=activeDraft?{node:$("#g8-layer").firstElementChild,draft:activeDraft,focus:document.activeElement}:null;open(title,'<p class="g8-confirm-copy">'+E(text)+'</p><button class="g8-button primary" data-act="confirm-callback">Confirm</button>'+button("Go back",saved?"continue-edit":"close",null,"outline"));returnSheet=saved;confirmPanel.callback=callback;}
   let dateTouch=null,dateFrame=0,dateSettleTimer=0,suppressDateTapUntil=0;
-  app.addEventListener("change",e=>{if(e.target.name==="first_coach_checkins"){const control=e.target;control.disabled=true;api("/v8/settings",{coach_checkins_enabled:control.checked}).catch(error=>{control.checked=P().coach_checkins_enabled!==false;notice(error.message,true);}).finally(()=>control.disabled=false);}if(e.target.name==="progress_filter"){activityFilters.progress=e.target.value;render();$("#g8-progress-filter").focus();}if(e.target.name==="scope"&&e.target.closest("#g8-schedule"))scheduleVisibility(e.target.form);if(["activity","mode","verification","flexible"].includes(e.target.name)&&e.target.closest("#g8-routine"))routineVisibility(e.target.form);if(e.target.name==="notification_mode"&&e.target.closest("#g8-agreement"))agreementVisibility(e.target.form);});
+  app.addEventListener("change",e=>{weekFieldChanged(e.target);if(e.target.name==="progress_filter"){activityFilters.progress=e.target.value;render();$("#g8-progress-filter").focus();}if(e.target.name==="scope"&&e.target.closest("#g8-schedule"))scheduleVisibility(e.target.form);if(["activity","mode","verification","flexible"].includes(e.target.name)&&e.target.closest("#g8-routine"))routineVisibility(e.target.form);if(e.target.name==="notification_mode"&&e.target.closest("#g8-agreement"))agreementVisibility(e.target.form);});
   function scheduleDraftSave(e){if(e.target.id==="g8-chat-input"){coachInputDraft=e.target.value;clearTimeout(draftTimer);draftTimer=setTimeout(()=>saveCoachInput().catch(()=>{}),500);}if(activeDraft&&e.target.form===activeDraft.form){clearTimeout(draftTimer);draftTimer=setTimeout(()=>saveDraft().catch(()=>{}),500);}}
   app.addEventListener("input",scheduleDraftSave);app.addEventListener("change",scheduleDraftSave);
   app.addEventListener("touchstart",e=>{let strip=e.target.closest(".g8-date-scroll");if(strip&&dateSettleTimer){clearTimeout(dateSettleTimer);dateSettleTimer=0;render();strip=$(".g8-date-scroll");}if(strip&&e.touches.length===1){if(dateFrame)cancelAnimationFrame(dateFrame);const step=strip.getBoundingClientRect().width/7;dateTouch={x:e.touches[0].clientX,y:e.touches[0].clientY,dx:0,dy:0,strip,step,buttons:Array.from(strip.children)};dateTouch.buttons.forEach(n=>{n.style.transition="none";n.style.willChange="transform";});}else dateTouch=null;},{passive:true});
   app.addEventListener("touchmove",e=>{const drag=dateTouch;if(!drag||e.touches.length!==1)return;drag.dx=e.touches[0].clientX-drag.x;drag.dy=e.touches[0].clientY-drag.y;if(Math.abs(drag.dx)<8||Math.abs(drag.dx)<Math.abs(drag.dy)*1.5)return;if(e.cancelable)e.preventDefault();if(reducedMotion())return;if(!dateFrame)dateFrame=requestAnimationFrame(()=>{dateFrame=0;if(dateTouch!==drag)return;const dx=Math.max(-drag.step*1.2,Math.min(drag.step*1.2,drag.dx));drag.buttons.forEach((n,i)=>n.style.transform=dateDragTransform(i,dx,drag.step));});},{passive:false});
   function finishDateDrag(cancelled=false){const drag=dateTouch;if(!drag)return;dateTouch=null;if(dateFrame){cancelAnimationFrame(dateFrame);dateFrame=0;}const horizontal=Math.abs(drag.dx)>Math.abs(drag.dy)*1.5,moved=!cancelled&&horizontal&&Math.abs(drag.dx)>drag.step*.45;if(horizontal&&Math.abs(drag.dx)>8)suppressDateTapUntil=Date.now()+300;const dx=moved?(drag.dx<0?-drag.step:drag.step):0;drag.buttons.forEach((n,i)=>{n.style.transition=reducedMotion()?"none":"transform 160ms ease-out";n.style.transform=dateDragTransform(i,dx,drag.step);});if(moved){const next=fromKey(day);next.setDate(next.getDate()+(drag.dx<0?1:-1));day=key(next);}if(reducedMotion()){drag.buttons.forEach(n=>n.style.removeProperty("will-change"));if(moved)render();}else{dateSettleTimer=setTimeout(()=>{dateSettleTimer=0;drag.buttons.forEach(n=>n.style.removeProperty("will-change"));if(moved&&document.contains(drag.strip))render();},170);}}
   app.addEventListener("touchend",()=>finishDateDrag(),{passive:true});app.addEventListener("touchcancel",()=>finishDateDrag(true),{passive:true});
+  let activityDrag=null;
+  app.addEventListener("pointerdown",e=>{
+    const photo=e.target.closest("[data-swipe-activity]");
+    if(!photo||!e.isPrimary||e.button!==0||busy)return;
+    activityDrag={photo,id:e.pointerId,x:e.clientX,y:e.clientY};
+    if(photo.setPointerCapture)photo.setPointerCapture(e.pointerId);
+  });
+  app.addEventListener("pointermove",e=>{
+    const drag=activityDrag;
+    if(!drag||drag.id!==e.pointerId||reducedMotion())return;
+    const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+    if(Math.abs(dx)>Math.max(8,Math.abs(dy)*1.25))drag.photo.style.setProperty("--g8-activity-drag",Math.max(-24,Math.min(24,dx*.24))+"px");
+    else drag.photo.style.removeProperty("--g8-activity-drag");
+  });
+  function finishActivityDrag(e) {
+    const drag=activityDrag;
+    if(!drag||drag.id!==e.pointerId)return;
+    activityDrag=null;
+    drag.photo.style.removeProperty("--g8-activity-drag");
+    if(e.type!=="pointerup"||!document.contains(drag.photo))return;
+    const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+    if(Math.abs(dx)>Math.max(44,Math.abs(dy)*1.25))moveActivity(dx<0?1:-1);
+  }
+  app.addEventListener("pointerup",finishActivityDrag);
+  app.addEventListener("pointercancel",finishActivityDrag);
+  app.addEventListener("lostpointercapture",finishActivityDrag);
+  app.addEventListener("keydown",e=>{
+    if(!e.target.closest(".g8-activity-controls")||!["ArrowLeft","ArrowRight"].includes(e.key))return;
+    e.preventDefault();
+    moveActivity(e.key==="ArrowLeft"?-1:1,true);
+  });
   app.addEventListener("click",async e=>{
     const b=e.target.closest("[data-act]");if(!b)return;const a=b.dataset.act,id=b.dataset.id;
     if(a==="close"){requestClose();return;}
@@ -620,18 +886,28 @@
     if(a==="stop-voice"){cancelCoach();voiceState="Ready";resetVoicePose();voiceFeedback();native("speech_cancel").catch(()=>{});native("stop_speaking").catch(()=>{});return;}
     if(a==="coach-chip"){chat(id);return;}
     if(busy)return;
+    if(a==="activity-slide"){if(!b.disabled&&(id==="-1"||id==="1"))moveActivity(Number(id),true);return;}
     if(a==="nav"){nav(id);return;}if(a==="date"){if(Date.now()<suppressDateTapUntil)return;day=id;render();return;}
     busy=true;b.disabled=true;
     try{
       if(a==="keep-draft"){if(returnSheet)await saveDraft(returnSheet.draft);returnSheet=null;activeDraft=null;close();}
       else if(a==="discard-draft"){await clearDraft(id);returnSheet=null;activeDraft=null;close();notice("Unfinished draft discarded. Your saved plan is unchanged.");}
       else if(a==="describe-plan")describePlan();
+      else if(a==="weekly-preset")weeklyReview({drafts:[{name:"Gym",activity:"gym",days:[0,2,4],start:"17:30",end:"18:30"}]});
+      else if(a==="weekly-manual")weeklyReview({drafts:[{activity:"gym"}]});
+      else if(a==="week-review-add"){
+        const form=b.form;
+        b.insertAdjacentHTML("beforebegin",weeklyFields({activity:"custom"},form.querySelectorAll("[data-week-activity]").length));
+        const card=b.previousElementSibling;
+        showWeekSection(card.querySelector("[data-week-goal]"),false);
+        card.querySelector('[name="name"]').focus();
+        displayWeekPreview(form);
+      }
       else if(a==="describe-talk"){const f=$("#g8-describe");if(descriptionListening){await native("speech_stop");descriptionListening=false;b.textContent="Transcribing…";f.querySelector("[data-description-speech]").textContent="Preparing text for your review.";}else{speechTarget="describe";speechDraftBaseline=f.elements.text.value;recognizedDraft="";await native("stop_speaking");await native("speech_start");descriptionListening=true;b.textContent="Finish recording";f.querySelector("[data-description-speech]").textContent="Listening. Tap Finish recording when ready.";}}
       else if(a==="describe-cancel"){await native("speech_cancel");descriptionListening=false;recognizedDraft="";const f=$("#g8-describe");f.querySelector('[data-act="describe-talk"]').textContent="Speak my week";f.querySelector("[data-description-speech]").textContent="Recording cancelled. Your typed description is kept.";}
       else if(a==="describe-use"){const f=$("#g8-describe");f.elements.text.value=recognizedDraft;f.elements.text.focus();b.hidden=true;saveDraft().catch(()=>{});}
       else if(a==="add-slot"){const f=b.closest("form"),fd=new FormData(f);if(fd.getAll("day").length+fd.getAll("extra_slot").length>=28)throw Error("Choose up to 28 weekly sessions.");f.querySelector(".g8-extra-slots").insertAdjacentHTML("beforeend",extraSlot({day:0,start:"19:00",end:"20:00"}));const row=f.querySelector(".g8-extra-slots").lastElementChild;row.querySelector("select").focus();row.scrollIntoView({block:"nearest"});if(activeDraft&&activeDraft.form===f)saveDraft().catch(()=>{});}
       else if(a==="remove-slot"){b.closest(".g8-extra-slot").remove();saveDraft().catch(()=>{});}
-      else if(a==="parsed-routine")routineForm(null,parsedDrafts[Number(id)]);
       else if(a==="agreement-edit")editAgreement(id);
       else if(a==="routine")routineForm(id);
       else if(a==="smaller"){const r=routine(id),sm=r.smaller_option||{};routineForm(null,{name:r.name+" · smaller option",activity:sm.activity||r.activity,mode:"personal",flexible:true,slots:[],goal:"A personal option for "+(sm.minutes||10)+" minutes when it helps",verification:"photo",smaller_option:{enabled:false,minutes:sm.minutes||10}});}
@@ -641,15 +917,49 @@
       else if(a==="review-difficulty"){const recent=sessions().filter(s=>s.routine_id===id&&["missed","skipped"].includes(s.state)).sort((a,b)=>String(b.closes_at).localeCompare(a.closes_at))[0];coach(recent&&recent.id);$("#g8-transcript").textContent="What made these sessions difficult? You can tell me privately before we consider any plan change.";$("#g8-chat-input").focus();}
       else if(a==="checkin-reason"){$("#g8-transcript").textContent="What got in the way? Tell me privately, or use Move or Rest when that fits.";$("#g8-chat-input").focus();}
       else if(a==="session")detail(session(id));
-      else if(a==="day-detail"){const list=progressSessions(daySessions(id));open(dateText(id),list.length?list.map(s=>'<button class="g8-list-row" data-act="session" data-id="'+E(s.id)+'"><span><strong>'+E(s.name||(routine(s.routine_id)||{}).name)+'</strong><small>'+E(labels[s.state]||s.state)+' · '+E(completionLabel(s.completion_source||s.mode))+'</small></span>'+icon("arrow")+'</button>').join(""):'<p>No activity recorded for this day and activity choice.</p>');}
+      else if(a==="planner-range"&&["week","month"].includes(id)){
+        plannerRange=id;
+        render();
+        $('[data-act="planner-range"][aria-pressed="true"]').focus();
+      }
+      else if(a==="planner-day"){
+        plannerDay=id;
+        render();
+        $('[data-act="planner-day"][aria-pressed="true"]').focus();
+      }
+      else if(a==="planner-prev"||a==="planner-next"){
+        const selected=stepPlanner(a==="planner-prev"?-1:1), limit=plannerLimit(routines().filter(r=>!r.archived));
+        if(plannerDates(selected)[0]<=limit){
+          plannerDay=selected<limit?selected:limit;
+          render();
+          const control=$('[data-act="'+a+'"]');
+          (control&&!control.disabled?control:$('[data-act="planner-day"][aria-pressed="true"]')).focus();
+        }
+      }
+      else if(a==="planner-open-date"){
+        plannerDay=id;
+        close();
+        nav("plan");
+        const dateButton=$('[data-act="planner-day"][aria-pressed="true"]');
+        if(dateButton&&!dateButton.disabled)dateButton.focus();
+      }
+      else if(a==="planner-routines")$("#g8-planner-routines").focus();
+      else if(a==="day-detail"){
+        if(tab==="progress"){
+          progressDay=id;
+          render();
+          $('[data-act="day-detail"][aria-pressed="true"]').focus();
+        }
+        openDayOutcome(id);
+      }
       else if(a==="month-prev"||a==="month-next"){
         month=new Date(month.getFullYear(),month.getMonth()+(a==="month-next"?1:-1),1);
         render();
         const control=$('[data-act="'+a+'"]');
         if(control)control.focus();
       }
-      else if(a==="filter" && tab==="today" && ["all","pledged"].includes(id)){
-        activityFilters.today=id;
+      else if(a==="filter" && ["today","progress"].includes(tab) && ["all","pledged"].includes(id)){
+        activityFilters[tab]=id;
         render();
         const filterButton=$('[data-act="filter"][data-id="'+id+'"]');
         if(filterButton)filterButton.focus();
@@ -711,7 +1021,21 @@
   app.addEventListener("submit",async e=>{
     e.preventDefault();const f=e.target,formId=f.getAttribute("id");if(formId==="g8-chat"){const input=f.elements.text,text=input.value.trim();if(text){input.value="";coachInputDraft="";chat(text);}return;}if(!formId||busy)return;busy=true;const submit=f.querySelector('[type="submit"],button:not([type])');if(submit)submit.disabled=true;
     const fd=new FormData(f),get=k=>String(fd.get(k)||""),finishDraft=()=>f.dataset.draftKey?clearDraft(f.dataset.draftKey).catch(()=>notice("Your change was saved. Its old draft could not be removed yet.",true)):Promise.resolve();try{
-      if(formId==="g8-describe"){parsedPlan(await api("/v8/parse-plan",{text:get("text")}));}
+      if(formId==="g8-describe"){
+        const text=get("text");
+        const result=await api("/v8/parse-plan",{text,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone||"Asia/Kolkata"});
+        weeklyReview({...result,source_text:result.source_text||text});
+      }else if(formId==="g8-week-review"){
+        const payload={routines:reviewedWeek(f),idempotency_key:f.dataset.operationKey};
+        const first=!routines().some(r=>!r.archived);
+        await mutate("/v8/routines/batch",payload);
+        if(f.dataset.fromDescription==="true")await clearDraft("describe").catch(()=>{});
+        const introduce=first&&!P().coach_scene_hint_seen;
+        if(introduce)await api("/v8/settings",{coach_scene_hint_seen:true}).catch(()=>{});
+        close();nav("plan");
+        if(introduce){sceneHint=true;render();}
+        notice("Your repeating week is saved.");
+      }
       else if(formId==="g8-profile"){await api("/auth/local",{name:get("name")});await api("/v8/state");shell();render();}
       else if(formId==="g8-routine"){
         const existing=get("id")?routine(get("id")):null,firstSave=!existing&&!routines().some(r=>!r.archived),flexible=existing?existing.flexible:fd.has("flexible"),mode=existing?existing.mode:get("mode"),activity=existing?existing.activity:get("activity");if(flexible&&mode==="pledged")throw Error("A flexible activity stays personal. Choose a concrete schedule to pledge it.");
@@ -764,7 +1088,7 @@
     if(speechTarget==="describe"&&$("#g8-describe")){
       const f=$("#g8-describe"),status=f.querySelector("[data-description-speech]"),talk=f.querySelector('[data-act="describe-talk"]');
       if(d.status==="partial")status.textContent="Hearing: "+String(d.text||"");
-      else if(d.status==="result"&&d.text){recognizedDraft=String(d.text).slice(0,1500);descriptionListening=false;talk.textContent="Speak my week";const conflict=f.elements.text.value!==speechDraftBaseline;if(!conflict){f.elements.text.value=recognizedDraft;f.elements.text.focus();saveDraft().catch(()=>{});}f.querySelector('[data-act="describe-use"]').hidden=!conflict;status.textContent=conflict?"Heard: "+recognizedDraft+". Your typed description is kept.":"Check or edit the text, then choose Review what I wrote.";}
+      else if(d.status==="result"&&d.text){recognizedDraft=String(d.text).slice(0,1500);descriptionListening=false;talk.textContent="Speak my week";const conflict=f.elements.text.value!==speechDraftBaseline;if(!conflict){f.elements.text.value=recognizedDraft;f.elements.text.focus();saveDraft().catch(()=>{});}f.querySelector('[data-act="describe-use"]').hidden=!conflict;status.textContent=conflict?"Heard: "+recognizedDraft+". Your typed description is kept.":"Check or edit the words, then choose Make a weekly draft.";}
       else if(["error","interrupted","stopped"].includes(d.status)){descriptionListening=false;talk.textContent="Speak my week";status.textContent=d.error||"Recording stopped. You can still type your week.";}
       else if(d.status==="processing"){descriptionListening=false;talk.textContent="Transcribing…";status.textContent="Preparing text for your review.";}
       return;
