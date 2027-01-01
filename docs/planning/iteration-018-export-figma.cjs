@@ -237,8 +237,8 @@ async function encodeReview(review,chapters,custom,links) {
  doc.meta={...doc.meta,file_name:"Gritfit — 018 Full flow review",version:0};
  const images=new Map(), artCache=new Map();
  const imagesPaths={
-   original:"docs/planning/assets/iteration-016/activity-photos.png",
-   editorial:"docs/planning/assets/iteration-017/editorial-activity-photos.png",
+   original:"web/assets/activity-photos.png",
+   editorial:"web/assets/editorial-activity-photos.png",
    bumi:"web/assets/coach-bumi.png",
  };
  for(const [key,name] of Object.entries(imagesPaths)){

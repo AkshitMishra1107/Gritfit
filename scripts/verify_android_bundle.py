@@ -33,8 +33,9 @@ def verify(path, coach_origin=None):
                 "Synthetic acceptance audio must not ship in the phone release")
         require(re.search(rb"vach_[A-Za-z0-9_]{40,}", dex) is None,
                 "Possible embedded provider credential in phone code")
-        web = ["index.html", "app.js", "android.js", "app-v4.js", "app-v8.js", "v4.css", "v8.css", "coach-scene.css", "privacy.html", "terms.html", "assets/coach-bumi-walk-v1.png"]
+        web = ["index.html", "app.js", "android.js", "app-v4.js", "app-v8.js", "v4.css", "v8.css", "coach-scene.css", "privacy.html", "terms.html", "assets/coach-bumi-walk-v1.png", "assets/activity-photos.png", "assets/editorial-activity-photos.png"]
         web.extend(f"assets/coach-{coach}.png" for coach in ("bumi", "nori", "pip"))
+        web.extend(("assets/Inter-Latin.woff2", "assets/Inter-OFL.txt"))
         for relative in web:
             actual = apk.read("assets/" + relative)
             expected = (ROOT / "web" / relative).read_bytes()

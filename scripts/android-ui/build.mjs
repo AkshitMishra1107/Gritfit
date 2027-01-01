@@ -17,7 +17,7 @@ const weights = await readFile(cachedModel).catch(async err => {
 if (createHash("sha256").update(weights).digest("hex") !== "bc2ffe19c1118de0c0c2a9088992da5589722656e0fba81421385300a4a34b16")
   throw Error("Unexpected equipment model checksum");
 await writeFile(resolve(target, model), weights);
-for (const file of ["index.html","style.css","sport.css","mobile.css","v4.css","v8.css","coach-scene.css","legal.css","privacy.html","terms.html","icon.svg","assets/coach-bumi.png","assets/coach-pip.png","assets/coach-nori.png","assets/coach-bumi-walk-v1.png"]) {
+for (const file of ["index.html","style.css","sport.css","mobile.css","v4.css","v8.css","coach-scene.css","legal.css","privacy.html","terms.html","icon.svg","assets/coach-bumi.png","assets/coach-pip.png","assets/coach-nori.png","assets/coach-bumi-walk-v1.png","assets/activity-photos.png","assets/editorial-activity-photos.png","assets/Inter-Latin.woff2","assets/Inter-OFL.txt"]) {
   await copyFile(new URL(file, root), resolve(target, file));
 }
 for (const file of ["android.js", "app.js", "app-v4.js", "app-v8.js"]) {

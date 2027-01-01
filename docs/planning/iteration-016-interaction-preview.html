@@ -69,7 +69,7 @@ const previewOptions=new URLSearchParams(location.search);
 const editorial=previewOptions.get("art")==="editorial";
 const embedded=previewOptions.has("embed")&&window.parent!==window;
 if(editorial)document.documentElement.classList.add("editorial");
-const gridArt=editorial?"assets/iteration-017/editorial-activity-photos.png":"assets/iteration-016/activity-photos.png";
+const gridArt=editorial?"../../web/assets/editorial-activity-photos.png":"../../web/assets/activity-photos.png";
 const activities={
  gym:{name:"Strength session",window:"5:30–6:30 pm",place:"Local gym",pledged:true,col:0,row:0,crop:.69},
  run:{name:"Evening run",window:"6:40–7:05 pm",place:"Running track",pledged:false,col:1,row:0,crop:.50},

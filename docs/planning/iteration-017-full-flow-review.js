@@ -351,7 +351,7 @@ function makeEl(n){
  } else if(paint?.type==="IMAGE"){
   const im=document.createElement("img"), [a,b]=paint.imageTransform;
   im.alt="";im.decoding="async";
-  im.src=paint.imageHash==="bumi"?"../../web/assets/coach-bumi.png":artFor(n)==="editorial"?"assets/iteration-017/editorial-activity-photos.png":"assets/iteration-016/activity-photos.png";
+  im.src=paint.imageHash==="bumi"?"../../web/assets/coach-bumi.png":artFor(n)==="editorial"?"../../web/assets/editorial-activity-photos.png":"../../web/assets/activity-photos.png";
   const w=n.width/a[0],h=n.height/b[1];
   Object.assign(im.style,{width:w+"px",height:h+"px",left:-a[2]*w+"px",top:-b[2]*h+"px"});el.append(im);
  }
