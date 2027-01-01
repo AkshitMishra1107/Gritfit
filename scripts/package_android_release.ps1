@@ -1,4 +1,4 @@
-param([string]$Version='0.10.0',[int]$VersionCode=11,[string]$CoachOrigin='https://gritfit-coach-proxy.akshitmishra117.workers.dev')
+param([string]$Version='0.11.0',[int]$VersionCode=12,[string]$CoachOrigin='https://gritfit-coach-proxy.akshitmishra117.workers.dev')
 $ErrorActionPreference='Stop'
 $taskRoot=Split-Path -Parent $PSScriptRoot
 if((Get-Location).Path -ne $taskRoot){throw 'Run this script from the Gritfit checkout root.'}

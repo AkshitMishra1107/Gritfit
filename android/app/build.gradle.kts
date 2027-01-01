@@ -38,8 +38,8 @@ android {
         applicationId = "in.gritfit.companion"
         minSdk = 28
         targetSdk = 35
-        versionCode = 11
-        versionName = "0.10.0"
+        versionCode = 12
+        versionName = "0.11.0"
         buildConfigField("String", "COACH_PROXY_URL", "\"$coachProxyUrl\"")
         ndk { abiFilters += if (providers.gradleProperty("gritfitEmulator").orNull == "true") listOf("x86_64") else listOf("arm64-v8a", "armeabi-v7a") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

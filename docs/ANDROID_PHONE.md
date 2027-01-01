@@ -1,6 +1,6 @@
 # Gritfit on Android
 
-The current signed candidate is **0.10.0**, code 11. Use [the current installation guide](android-install-and-test.md) and [verified release record](planning/iteration-014-managed-release.md). The managed build has working contextual Gnani replies, natural speech playback and synthetic transcription verified on Android 9; it needs no provider key on the phone. Older personal-key/server-mode instructions below apply only to those optional modes. Real microphone, camera, SIM SMS and Huawei background acceptance remain the owner's phone trial.
+The current signed candidate is **0.11.0**, code 12. Use [the current installation guide](android-install-and-test.md) and [build verification record](planning/iteration-019-android-build.md). The managed coach setup and its earlier provider verification are documented in the [0.10.0 release record](planning/iteration-014-managed-release.md). Real microphone, camera, SIM SMS and Huawei background acceptance remain the owner's phone trial.
 
 ## Install and try your first session
 
@@ -13,7 +13,7 @@ The current signed candidate is **0.10.0**, code 11. Use [the current installati
 
 ### Copy by USB to the Huawei P20 Lite
 
-Connect the phone with a data-capable USB cable, unlock it and choose File transfer on the phone. Copy `dist/gritfit-0.10.0.apk` into its Download folder using Windows File Explorer. Open the APK from the phone's Files app. USB debugging is not needed for this method. Keep an existing signed installation and install this as an update when Android offers that option. If Android reports a signature conflict, export the old app's records before considering removal.
+Connect the phone with a data-capable USB cable, unlock it and choose File transfer on the phone. Copy `dist/gritfit-0.11.0.apk` into its Download folder using Windows File Explorer. Open the APK from the phone's Files app. USB debugging is not needed for this method. Keep an existing signed installation and install this as an update when Android offers that option. If Android reports a signature conflict, export the old app's records before considering removal.
 
 For the first trial, set up a personal activity, use Done and Undo, edit its schedule, and preview an actual available voice in You. Then test a camera check-in and a test reminder. A SIM is only needed when testing SMS with a consenting recipient. There is no server to keep running after copying the APK.
 

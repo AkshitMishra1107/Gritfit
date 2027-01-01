@@ -24,7 +24,7 @@ Review the amount per extra miss, allowed misses, shared/separate allowance, per
 
 ## First phone acceptance journey
 
-1. Create a personal routine, edit its schedule, log it done, undo an accidental tap, and deliberately log a second separate flexible activity. Confirm the daily squares and weekly totals agree.
+1. Try **Tell us your usual week** with “Gym Monday, Wednesday and Friday at half past five. I also walk three times a week.” Choose AM or PM and save the draft. Check the scheduled gym days in Week and Month, and find the flexible walking goal in My plan. On a day with two scheduled activities, swipe between them. Log a personal activity, undo it, and compare its day on the All and Pledged consistency views.
 2. Open the coach from Today and another tab. Ask a simple question, try both voice styles, speak a draft, interrupt playback, close/reopen the conversation and check its history/draft. Test once without internet and return online explicitly.
 3. With a consenting friend, create a small test agreement and review its invitation/acceptance. Confirm allowance and amount before any financial miss. No money is transferred automatically.
 4. Test fresh camera evidence for the chosen activity. Gallery upload is not a pledged-proof path. Inconclusive evidence stays unverified and holds the related alert; it must not invent a completed workout. Photo context is evidence of context, not proof of effort or an uncheatable identity test. Use an agreed friend method where photos are banned.
